@@ -19,16 +19,23 @@
 package org.apache.fineract.infrastructure.survey.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
 import org.apache.fineract.infrastructure.core.service.database.DatabaseSpecificSQLGenerator;
+import org.apache.fineract.infrastructure.dataqueries.data.GenericResultsetData;
+import org.apache.fineract.infrastructure.dataqueries.exception.DatatableNotFoundException;
 import org.apache.fineract.infrastructure.dataqueries.service.DatatableReadService;
 import org.apache.fineract.infrastructure.dataqueries.service.GenericDataService;
+import org.apache.fineract.infrastructure.security.exception.NoAuthorizationException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
 import org.apache.fineract.infrastructure.security.service.SqlValidator;
 import org.apache.fineract.infrastructure.survey.data.ClientScoresOverview;
@@ -53,6 +60,8 @@ class ReadSurveyServiceImplTest {
     private static final Long USER_ID = 7L;
     private static final Long CLIENT_ID = 11L;
     private static final String SURVEY_NAME = "ppi_kenya_2026";
+    private static final String NON_SURVEY_DATATABLE = "client_credit_notes";
+    private static final Long ENTRY_ID = 3L;
 
     @Mock
     private PlatformSecurityContext context;
@@ -117,5 +126,46 @@ class ReadSurveyServiceImplTest {
 
         assertThat(result).isEmpty();
         verify(jdbcTemplate, times(1)).queryForRowSet(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void retrieveSurveyEntryRejectsDatatableTheUserCannotRead() {
+        doThrow(new NoAuthorizationException("Not authorised to read datatable: " + NON_SURVEY_DATATABLE)).when(appUser)
+                .validateHasDatatableReadPermission(NON_SURVEY_DATATABLE);
+
+        assertThrows(NoAuthorizationException.class, () -> underTest.retrieveSurveyEntry(NON_SURVEY_DATATABLE, CLIENT_ID, ENTRY_ID));
+
+        verifyNoInteractions(datatableReadService);
+    }
+
+    @Test
+    void retrieveSurveyEntryRejectsDatatableThatIsNotARegisteredPpiSurvey() {
+        SqlRowSet surveyNames = Mockito.mock(SqlRowSet.class);
+        when(surveyNames.next()).thenReturn(false);
+        when(jdbcTemplate.queryForRowSet(anyString(), any(Object[].class))).thenReturn(surveyNames);
+
+        assertThrows(DatatableNotFoundException.class, () -> underTest.retrieveSurveyEntry(NON_SURVEY_DATATABLE, CLIENT_ID, ENTRY_ID));
+
+        verifyNoInteractions(datatableReadService);
+    }
+
+    @Test
+    void retrieveSurveyEntryReadsPermittedPpiSurvey() {
+        SqlRowSet surveyNames = Mockito.mock(SqlRowSet.class);
+        when(surveyNames.next()).thenReturn(true);
+        when(surveyNames.getString("name")).thenReturn(SURVEY_NAME);
+        when(jdbcTemplate.queryForRowSet(anyString(), any(Object[].class))).thenReturn(surveyNames);
+        GenericResultsetData entry = Mockito.mock(GenericResultsetData.class);
+        when(datatableReadService.retrieveDataTableGenericResultSet(SURVEY_NAME, CLIENT_ID, null, ENTRY_ID)).thenReturn(entry);
+
+        GenericResultsetData result = underTest.retrieveSurveyEntry(SURVEY_NAME, CLIENT_ID, ENTRY_ID);
+
+        assertSame(entry, result);
+        verify(appUser).validateHasDatatableReadPermission(SURVEY_NAME);
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object[]> paramsCaptor = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).queryForRowSet(sqlCaptor.capture(), paramsCaptor.capture());
+        assertThat(sqlCaptor.getValue()).contains("x_registered_table.category = 200");
+        assertThat(paramsCaptor.getValue()).containsExactly(SURVEY_NAME);
     }
 }
