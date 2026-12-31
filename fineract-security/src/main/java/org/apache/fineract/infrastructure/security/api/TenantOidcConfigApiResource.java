@@ -221,8 +221,6 @@ public class TenantOidcConfigApiResource {
     private void assertIssuerNotMappedToOtherTenant(String tenantId, String issuerUri, List<OidcIssuerProperties> staticIssuers) {
         boolean staticIssuerOfOtherTenant = staticIssuers != null && staticIssuers.stream()
                 .anyMatch(issuer -> issuerUri.equals(issuer.getIssuerUri()) && !Objects.equals(tenantId, issuer.getTenantId()));
-        // The issuer cache of this node may be stale, e.g. when the issuer was released through another node
-        tenantOidcConfigService.evictIssuer(issuerUri);
         boolean savedForOtherTenant = tenantOidcConfigService.findByIssuerUri(issuerUri)
                 .filter(config -> !Objects.equals(tenantId, config.getTenantId())).isPresent();
         if (staticIssuerOfOtherTenant || savedForOtherTenant) {
