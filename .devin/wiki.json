@@ -1,0 +1,80 @@
+{
+  "repo_notes": [
+    {
+      "content": "Apache Fineract is a multi-module Gradle core banking platform. Prioritize the financial domain core over generated clients (fineract-client, fineract-client-feign, fineract-avro-schemas), documentation scaffolding, and test harnesses. The most important modules are fineract-core (monetary primitives, multi-tenancy, GLAccount, PaymentDetail), fineract-loan (Loan aggregate, lifecycle, cumulative schedules, transaction processors, Loan COB steps), fineract-progressive-loan (progressive/advanced schedule and EMI engine), fineract-accounting (journal entries, product-to-GL mappings, closures, provisioning), fineract-cob (Close of Business batch orchestration), fineract-savings, and fineract-provider (REST APIs, write/read platform services, loan/savings accounting processors, and core Liquibase changelogs)."
+    },
+    {
+      "content": "Highlight core financial invariants throughout the wiki: (1) all monetary arithmetic uses BigDecimal wrapped in Money and MonetaryCurrency with per-tenant MathContext (PRECISION=19) and RoundingMode from MoneyHelper — never floating-point types; (2) double-entry bookkeeping in acc_gl_journal_entry where debits equal credits per transaction; (3) two distinct loan schedule/processing engines — cumulative (fineract-loan) and progressive (fineract-progressive-loan); (4) Close of Business (COB) daily batch processing with loan-level locking; and (5) strict Liquibase DDL/DML safety rules on critical and high-volume financial tables (config/liquibase/critical-tables.txt and high-volume-tables.txt)."
+    },
+    {
+      "content": "Write requests currently use two command-processing styles: the legacy pipeline (PortfolioCommandSourceWritePlatformService, NewCommandSourceHandler, CommandWrapper, JsonCommand) and the newer typed command infrastructure in fineract-command (CommandDispatcher, Command<Request>, CommandHandler<Request, Response>). Note which pipeline is used when documenting write flows."
+    }
+  ],
+  "pages": [
+    {
+      "title": "Architecture Overview",
+      "purpose": "Explain the multi-module Gradle layout, multi-tenancy, legacy vs typed command-processing pipelines (fineract-command), business events, and how Close of Business (fineract-cob) coordinates daily financial processing across modules.",
+      "parent": null,
+      "page_notes": [
+        {
+          "content": "Focus on settings.gradle module boundaries and how fineract-provider wires domain modules (fineract-core, fineract-loan, fineract-progressive-loan, fineract-accounting, fineract-savings, fineract-cob). Reference AGENTS.md for the distinction between legacy JsonCommand handlers and fineract-command typed CommandDispatcher handlers."
+        }
+      ]
+    },
+    {
+      "title": "Loan Lifecycle",
+      "purpose": "Document the end-to-end loan lifecycle: state transitions, origination, approval, disbursement, repayments, charges, waivers, write-offs, charge-offs, rescheduling, re-aging, reamortization, closure, transaction processing/reprocessing, and Loan COB business steps.",
+      "parent": null,
+      "page_notes": [
+        {
+          "content": "Cover LoanStatus (fineract-core), LoanEvent, LoanLifecycleStateMachine, and DefaultLoanLifecycleStateMachine (fineract-loan/src/main/java/org/apache/fineract/portfolio/loanaccount/domain/). Trace write flows through LoanApplicationWritePlatformServiceJpaRepositoryImpl, LoanWritePlatformServiceJpaRepositoryImpl, LoanDisbursementWritePlatformServiceImpl, LoanClosureWritePlatformServiceImpl, and LoanTransactionProcessingServiceImpl in fineract-provider."
+        },
+        {
+          "content": "Explain how transactions are applied and replayed against installments via LoanRepaymentScheduleTransactionProcessor, AbstractLoanRepaymentScheduleTransactionProcessor (fineract-loan), and AdvancedPaymentScheduleTransactionProcessor with LoanPaymentAllocationRule and LoanCreditAllocationRule (fineract-progressive-loan). Include Loan COB orchestration and business steps in fineract-loan/src/main/java/org/apache/fineract/cob/loan/ (locking, accruals, overdue charges, arrears aging, delinquency tags, interest recalculation)."
+        }
+      ]
+    },
+    {
+      "title": "Interest Calculation",
+      "purpose": "Document monetary precision/rounding, cumulative vs progressive schedule generation, flat and declining-balance interest, EMI calculation, interest recalculation, compounding, interest pauses, and interest accrual/amortization.",
+      "parent": null,
+      "page_notes": [
+        {
+          "content": "Start with Money, MonetaryCurrency, and MoneyHelper (fineract-core/src/main/java/org/apache/fineract/organisation/monetary/domain/) — specifically per-tenant RoundingMode, PRECISION=19 MathContext, and currency decimal places."
+        },
+        {
+          "content": "Cover cumulative schedule generation in fineract-loan/src/main/java/org/apache/fineract/portfolio/loanaccount/loanschedule/domain/ (LoanScheduleGenerator, AbstractCumulativeLoanScheduleGenerator, CumulativeFlatInterestLoanScheduleGenerator, CumulativeDecliningBalanceInterestLoanScheduleGenerator, LoanApplicationTerms, AprCalculator) and progressive interest/EMI calculation in fineract-progressive-loan (ProgressiveLoanScheduleGenerator, EMICalculator, ProgressiveEMICalculator, ProgressiveLoanInterestScheduleModel, RepaymentPeriod, InterestPeriod)."
+        },
+        {
+          "content": "Explain interest recalculation (LoanInterestRecalculationDetails, LoanInterestRecalculationCOBBusinessStep, LoanTermVariations), interest pauses (fineract-loan/.../portfolio/interestpauses/), and periodic/accrual activity posting (LoanAccrualsProcessingServiceImpl, LoanPeriodicAccrualServiceImpl, LoanAccrualActivityProcessingServiceImpl)."
+        }
+      ]
+    },
+    {
+      "title": "Accounting and Journal Entries",
+      "purpose": "Document the general ledger, product-to-GL account mappings, cash vs accrual accounting processors, double-entry journal posting, reversals, accruals, running balances, loan-loss provisioning, and period closures.",
+      "parent": null,
+      "page_notes": [
+        {
+          "content": "Cover domain entities GLAccount (fineract-core/.../accounting/glaccount/domain/), JournalEntry, ProductToGLAccountMapping, FinancialActivityAccount, AccountingRule, and GLClosure (fineract-accounting/.../accounting/)."
+        },
+        {
+          "content": "Trace how portfolio transactions become balanced debit/credit rows in acc_gl_journal_entry via JournalEntryWritePlatformServiceImpl, AccountingProcessorHelperImpl, AccountingProcessorForLoanFactory, CashBasedAccountingProcessorForLoan, AccrualBasedAccountingProcessorForLoan, and the corresponding savings/shares/client/working-capital processors in fineract-provider/src/main/java/org/apache/fineract/accounting/journalentry/service/. Include reversals, running balance updates (JournalEntryRunningBalanceUpdateServiceImpl), and provisioning."
+        }
+      ]
+    },
+    {
+      "title": "Money Tables and Persistence",
+      "purpose": "Document the core financial database tables, their JPA entity mappings and relationships, Liquibase changelog structure, and the DDL/DML safety guardrails that protect high-volume money tables.",
+      "parent": null,
+      "page_notes": [
+        {
+          "content": "Document the primary money tables and their entity mappings: m_loan (Loan), m_loan_transaction (LoanTransaction), m_loan_transaction_relation (LoanTransactionRelation), m_loan_repayment_schedule (LoanRepaymentScheduleInstallment), m_loan_transaction_repayment_schedule_mapping (LoanTransactionToRepaymentScheduleMapping), m_loan_charge (LoanCharge), m_loan_charge_paid_by (LoanChargePaidBy), m_loan_disbursement_detail (LoanDisbursementDetails), m_loan_arrears_aging, acc_gl_journal_entry (JournalEntry), acc_gl_account (GLAccount), acc_product_mapping (ProductToGLAccountMapping), m_savings_account (SavingsAccount), m_savings_account_transaction (SavingsAccountTransaction), and m_payment_detail (PaymentDetail)."
+        },
+        {
+          "content": "Explain how Liquibase changelogs are organized across fineract-provider/src/main/resources/db/changelog/db.changelog-master.xml and module changelog trees, and explain the production safety rules enforced by config/liquibase/critical-tables.txt, config/liquibase/high-volume-tables.txt, scripts/check-liquibase-ddl-safety.sh, and scripts/liquibase-dml-safety/check.py."
+        }
+      ]
+    }
+  ]
+}
