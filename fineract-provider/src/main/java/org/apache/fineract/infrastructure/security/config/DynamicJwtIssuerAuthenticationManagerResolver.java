@@ -18,13 +18,14 @@
  */
 package org.apache.fineract.infrastructure.security.config;
 
+import com.google.common.base.Ticker;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import com.nimbusds.jwt.JWTParser;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.config.FineractProperties;
 import org.apache.fineract.infrastructure.core.config.FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties.OidcIssuerProperties;
@@ -32,6 +33,7 @@ import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
 import org.apache.fineract.infrastructure.security.converter.FineractOidcJwtAuthenticationConverter;
 import org.apache.fineract.infrastructure.security.event.TenantOidcConfigChangedEvent;
 import org.apache.fineract.infrastructure.security.service.TenantOidcConfigService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -60,11 +62,11 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * Built {@link AuthenticationManager} instances are cached in memory keyed by {@code issuerUri}. The cache entry is
- * invalidated via {@link #evictFromCache(String)} when the DB config changes.
+ * invalidated via {@link #evictFromCache(String)} when the DB config changes in this instance, and expires after
+ * {@link TenantOidcConfigService#CACHE_TIME_TO_LIVE} so that a change made through another instance applies here too.
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 @ConditionalOnProperty("fineract.security.oidc-federation.enabled")
 public class DynamicJwtIssuerAuthenticationManagerResolver implements AuthenticationManagerResolver<HttpServletRequest> {
 
@@ -78,7 +80,21 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
     private static final List<String> ACCEPTED_TOKEN_TYPES = List.of("JWT", "at+jwt", "application/at+jwt");
 
     // issuerUri → AuthenticationManager (cached after first build)
-    private final ConcurrentHashMap<String, AuthenticationManager> managerCache = new ConcurrentHashMap<>();
+    private final Cache<String, AuthenticationManager> managerCache;
+
+    @Autowired
+    public DynamicJwtIssuerAuthenticationManagerResolver(TenantOidcConfigService tenantOidcConfigService,
+            FineractOidcJwtAuthenticationConverter jwtConverter, FineractProperties fineractProperties) {
+        this(tenantOidcConfigService, jwtConverter, fineractProperties, Ticker.systemTicker());
+    }
+
+    DynamicJwtIssuerAuthenticationManagerResolver(TenantOidcConfigService tenantOidcConfigService,
+            FineractOidcJwtAuthenticationConverter jwtConverter, FineractProperties fineractProperties, Ticker ticker) {
+        this.tenantOidcConfigService = tenantOidcConfigService;
+        this.jwtConverter = jwtConverter;
+        this.fineractProperties = fineractProperties;
+        this.managerCache = CacheBuilder.newBuilder().ticker(ticker).expireAfterWrite(TenantOidcConfigService.CACHE_TIME_TO_LIVE).build();
+    }
 
     @Override
     public AuthenticationManager resolve(HttpServletRequest request) {
@@ -86,7 +102,7 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
         if (issuer == null) {
             throw new OAuth2AuthenticationException(new OAuth2Error("missing_issuer", "Cannot determine JWT issuer from request", null));
         }
-        return managerCache.computeIfAbsent(issuer, this::buildAuthenticationManager);
+        return managerCache.asMap().computeIfAbsent(issuer, this::buildAuthenticationManager);
     }
 
     private AuthenticationManager buildAuthenticationManager(String issuerUri) {
@@ -169,7 +185,7 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
      * {@code m_tenant_oidc_config} record so the next request rebuilds the decoder from the fresh DB state.
      */
     public void evictFromCache(String issuerUri) {
-        managerCache.remove(issuerUri);
+        managerCache.invalidate(issuerUri);
         log.info("Evicted AuthenticationManager cache for issuer: {}", issuerUri);
     }
 
