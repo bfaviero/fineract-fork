@@ -43,10 +43,12 @@ import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
@@ -148,9 +150,20 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
     }
 
     private AuthenticationManager authenticationManagerFor(String issuerUri, String jwksUri, String audience) {
-        NimbusJwtDecoder decoder = jwksUri != null && !jwksUri.isBlank() ? NimbusJwtDecoder.withJwkSetUri(jwksUri).build()
-                : NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
-        decoder.setJwtValidator(tokenValidator(issuerUri, audience));
+        OAuth2TokenValidator<Jwt> validator = tokenValidator(issuerUri, audience);
+        JwtDecoder decoder;
+        if (jwksUri != null && !jwksUri.isBlank()) {
+            NimbusJwtDecoder jwksDecoder = NimbusJwtDecoder.withJwkSetUri(jwksUri).build();
+            jwksDecoder.setJwtValidator(validator);
+            decoder = jwksDecoder;
+        } else {
+            // OIDC discovery is an HTTP call: defer it to the first token so it does not run under the cache's lock
+            decoder = new SupplierJwtDecoder(() -> {
+                NimbusJwtDecoder discoveredDecoder = NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
+                discoveredDecoder.setJwtValidator(validator);
+                return discoveredDecoder;
+            });
+        }
 
         JwtAuthenticationProvider provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(jwtConverter);
