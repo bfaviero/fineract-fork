@@ -31,6 +31,8 @@ import java.time.Duration;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.apache.fineract.infrastructure.core.config.FineractProperties;
 import org.apache.fineract.infrastructure.core.config.FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties;
 import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
@@ -118,6 +120,35 @@ class DynamicJwtIssuerAuthenticationManagerResolverCacheExpiryTest {
         ticker.advance(Duration.ofSeconds(40));
         assertThat(resolver.resolve(request)).isSameAs(first);
         ticker.advance(Duration.ofSeconds(40));
+
+        assertThatThrownBy(() -> resolver.resolve(request)).isInstanceOf(OAuth2AuthenticationException.class)
+                .satisfies(e -> assertThat(((OAuth2AuthenticationException) e).getError().getErrorCode()).isEqualTo("unknown_issuer"));
+    }
+
+    @Test
+    void localEvictionDuringBuildIsNotUndoneByTheBuild() throws Exception {
+        CountDownLatch buildStarted = new CountDownLatch(1);
+        CountDownLatch releaseBuild = new CountDownLatch(1);
+        when(tenantOidcConfigService.findByIssuerUri(ISSUER)).thenAnswer(invocation -> {
+            buildStarted.countDown();
+            assertThat(releaseBuild.await(10, TimeUnit.SECONDS)).isTrue();
+            return Optional.of(keycloakConfig());
+        }).thenReturn(Optional.empty());
+        MockHttpServletRequest request = requestWithBearerToken(ISSUER);
+
+        Thread build = new Thread(() -> resolver.resolve(request));
+        build.start();
+        assertThat(buildStarted.await(10, TimeUnit.SECONDS)).isTrue();
+        // The config is disabled locally while the manager is still being built from the old config
+        Thread evict = new Thread(() -> resolver.evictFromCache(ISSUER));
+        evict.start();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (evict.isAlive() && evict.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        releaseBuild.countDown();
+        build.join(10_000);
+        evict.join(10_000);
 
         assertThatThrownBy(() -> resolver.resolve(request)).isInstanceOf(OAuth2AuthenticationException.class)
                 .satisfies(e -> assertThat(((OAuth2AuthenticationException) e).getError().getErrorCode()).isEqualTo("unknown_issuer"));
