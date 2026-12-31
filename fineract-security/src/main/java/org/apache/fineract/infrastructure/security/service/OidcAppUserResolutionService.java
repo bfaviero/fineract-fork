@@ -36,5 +36,6 @@ public interface OidcAppUserResolutionService {
      * When the token decides the user's roles, a new user also gets the roles it names, and an existing user's roles
      * are brought in line with them.
      */
-    AppUser resolveOrCreate(String username, String email, String firstName, String lastName, OidcTokenRoles tokenRoles);
+    AppUser resolveOrCreate(String username, String email, boolean emailVerified, String firstName, String lastName,
+            OidcTokenRoles tokenRoles);
 }

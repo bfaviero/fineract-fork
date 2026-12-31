@@ -68,7 +68,8 @@ public class OidcAppUserResolutionServiceImpl implements OidcAppUserResolutionSe
 
     @Override
     @Transactional
-    public AppUser resolveOrCreate(String username, String email, String firstName, String lastName, OidcTokenRoles tokenRoles) {
+    public AppUser resolveOrCreate(String username, String email, boolean emailVerified, String firstName, String lastName,
+            OidcTokenRoles tokenRoles) {
         FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties oidcConfig = fineractProperties.getSecurity()
                 .getOidcFederation();
 

@@ -21,6 +21,7 @@ package org.apache.fineract.infrastructure.security.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -257,11 +258,11 @@ class FineractOidcUserServiceTest {
         issuer.setUsernameClaim("sub");
         OidcIdToken idToken = OidcIdToken.withTokenValue("id-token").issuer(ISSUER).subject("sub-123").claim("preferred_username", "alice")
                 .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build();
-        when(resolutionService.resolveOrCreate(any(), any(), any(), any(), any())).thenReturn(mock(AppUser.class));
+        when(resolutionService.resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(mock(AppUser.class));
 
         service.processOidcUser(new DefaultOidcUser(List.of(), idToken), "default");
 
-        verify(resolutionService).resolveOrCreate("sub-123", null, null, null, OidcTokenRoles.undecided());
+        verify(resolutionService).resolveOrCreate("sub-123", null, false, null, null, OidcTokenRoles.undecided());
     }
 
     @Test
@@ -269,31 +270,31 @@ class FineractOidcUserServiceTest {
         issuer.setRolesClaim("roles");
         Jwt jwt = jwt(ISSUER, "roles", List.of("Teller"));
         AppUser appUser = mock(AppUser.class);
-        when(resolutionService.resolveOrCreate(any(), any(), any(), any(), any())).thenReturn(appUser);
+        when(resolutionService.resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(appUser);
 
         assertThat(service.resolveUser(jwt, "alice")).isSameAs(appUser);
-        verify(resolutionService).resolveOrCreate("alice", null, null, null, OidcTokenRoles.of(ISSUER, Set.of("Teller"), Set.of()));
+        verify(resolutionService).resolveOrCreate("alice", null, false, null, null, OidcTokenRoles.of(ISSUER, Set.of("Teller"), Set.of()));
     }
 
     @Test
     void resolvesAgainAfterAConcurrentWrite() {
         Jwt jwt = jwt(ISSUER, "roles", List.of("Teller"));
         AppUser appUser = mock(AppUser.class);
-        when(resolutionService.resolveOrCreate(any(), any(), any(), any(), any()))
+        when(resolutionService.resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any()))
                 .thenThrow(new DataIntegrityViolationException("duplicate key")).thenReturn(appUser);
 
         assertThat(service.resolveUser(jwt, "alice")).isSameAs(appUser);
-        verify(resolutionService, times(2)).resolveOrCreate("alice", null, null, null, OidcTokenRoles.undecided());
+        verify(resolutionService, times(2)).resolveOrCreate("alice", null, false, null, null, OidcTokenRoles.undecided());
     }
 
     @Test
     void givesUpAfterASecondFailure() {
         Jwt jwt = jwt(ISSUER, "roles", List.of("Teller"));
-        when(resolutionService.resolveOrCreate(any(), any(), any(), any(), any()))
+        when(resolutionService.resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any()))
                 .thenThrow(new DataIntegrityViolationException("duplicate key"));
 
         assertThatThrownBy(() -> service.resolveUser(jwt, "alice")).isInstanceOf(DataIntegrityViolationException.class);
-        verify(resolutionService, times(2)).resolveOrCreate(any(), any(), any(), any(), any());
+        verify(resolutionService, times(2)).resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any());
     }
 
     private static Jwt jwt(String issuer, String claim, Object value) {
