@@ -628,6 +628,10 @@ public class FineractProperties {
             private OidcFederationType provider = OidcFederationType.GENERIC;
             // Redirect URI sent to the IdP after successful logout.
             private String postLogoutRedirectUri;
+            // When true, the issuer and key set addresses of the per-tenant configs (m_tenant_oidc_config) may use
+            // plain http and point to loopback, private or link-local hosts. Leave false unless the IdP runs inside
+            // the internal network and only trusted administrators can change the per-tenant configs.
+            private boolean allowPrivateAddresses = false;
             // Static per-issuer tenant mapping (YAML fallback).
             // Used when the master DB has no m_tenant_oidc_config record for an incoming issuer.
             // Priority: DB config > issuers[] > tenantClaimName claim.

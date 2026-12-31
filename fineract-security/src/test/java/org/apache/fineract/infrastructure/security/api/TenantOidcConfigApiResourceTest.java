@@ -25,7 +25,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Map;
 import java.util.Optional;
+import org.apache.fineract.infrastructure.core.config.FineractProperties;
 import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
 import org.apache.fineract.infrastructure.core.exception.ResourceNotFoundException;
@@ -40,8 +42,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.context.ApplicationEventPublisher;
 
 @ExtendWith(MockitoExtension.class)
@@ -60,19 +67,29 @@ class TenantOidcConfigApiResourceTest {
     private ApplicationEventPublisher eventPublisher;
     @Mock
     private AppUser user;
+    // The addresses used here are not resolvable; their checks are covered by TenantOidcConfigApiResourceValidationTest
+    @Spy
+    private FineractProperties fineractProperties = allowingPrivateAddresses();
 
+    @InjectMocks
     private TenantOidcConfigApiResource resource;
 
     @BeforeEach
     void setUp() {
         ThreadLocalContextUtil.setTenant(new FineractPlatformTenant(1L, OWN_TENANT, "Tenant A", "UTC", null));
         when(context.authenticatedUser()).thenReturn(user);
-        resource = new TenantOidcConfigApiResource(context, service, eventPublisher);
     }
 
     @AfterEach
     void tearDown() {
         ThreadLocalContextUtil.reset();
+    }
+
+    private static FineractProperties allowingPrivateAddresses() {
+        FineractProperties properties = new FineractProperties();
+        new Binder(new MapConfigurationPropertySource(Map.of("fineract.security.oidc-federation.allow-private-addresses", "true")))
+                .bind("fineract", Bindable.ofInstance(properties));
+        return properties;
     }
 
     private TenantOidcConfig config(String tenantId, String issuer) {
