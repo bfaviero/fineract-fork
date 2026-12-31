@@ -115,8 +115,8 @@ public class OidcTenantAwareFilter extends OncePerRequestFilter {
                 if (issuer != null) {
                     var yamlIssuers = fineractProperties.getSecurity().getOidcFederation().getIssuers();
                     if (yamlIssuers != null) {
-                        var match = yamlIssuers.stream().filter(i -> issuer.equals(i.getIssuerUri())).map(OidcIssuerProperties::getTenantId)
-                                .findFirst();
+                        var match = yamlIssuers.stream().filter(i -> issuer.equals(i.getIssuerUri())).findFirst()
+                                .map(OidcIssuerProperties::getTenantId);
                         if (match.isPresent()) {
                             return match.get();
                         }
