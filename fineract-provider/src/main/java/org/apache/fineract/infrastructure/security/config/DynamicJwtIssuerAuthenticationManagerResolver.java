@@ -166,6 +166,9 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
                 }
             }
         };
+        // Same defaults as the RestTemplate that NimbusJwtDecoder uses when none is given
+        requestFactory.setConnectTimeout(Integer.getInteger("sun.net.client.defaultConnectTimeout", 30_000));
+        requestFactory.setReadTimeout(Integer.getInteger("sun.net.client.defaultReadTimeout", 30_000));
         return new RestTemplate(requestFactory);
     }
 
