@@ -20,6 +20,8 @@ package org.apache.fineract.infrastructure.security.config;
 
 import com.nimbusds.jwt.JWTParser;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -29,11 +31,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.config.FineractProperties;
 import org.apache.fineract.infrastructure.core.config.FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties.OidcIssuerProperties;
 import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
+import org.apache.fineract.infrastructure.hooks.processor.OutboundAddressValidator;
 import org.apache.fineract.infrastructure.security.converter.FineractOidcJwtAuthenticationConverter;
 import org.apache.fineract.infrastructure.security.event.TenantOidcConfigChangedEvent;
 import org.apache.fineract.infrastructure.security.service.TenantOidcConfigService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationManagerResolver;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
@@ -45,10 +49,13 @@ import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder.JwkSetUriJwtDecoderBuilder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestOperations;
+import org.springframework.web.client.RestTemplate;
 
 /**
  * Resolves an {@link AuthenticationManager} per incoming request by matching the JWT {@code iss} claim against:
@@ -112,27 +119,54 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
     }
 
     private AuthenticationManager buildFromDbConfig(TenantOidcConfig config) {
-        return authenticationManagerFor(config.getIssuerUri(), config.getJwksUri(), defaultAudience());
+        // Tenant admins can change these addresses, so they are fetched only from public addresses unless allowed
+        boolean publicAddressesOnly = !fineractProperties.getSecurity().getOidcFederation().isAllowPrivateAddresses();
+        return authenticationManagerFor(config.getIssuerUri(), config.getJwksUri(), defaultAudience(), publicAddressesOnly);
     }
 
     private AuthenticationManager buildFromYamlIssuer(OidcIssuerProperties issuerProps) {
         String audience = issuerProps.getAudience() != null && !issuerProps.getAudience().isBlank() ? issuerProps.getAudience()
                 : defaultAudience();
-        return authenticationManagerFor(issuerProps.getIssuerUri(), issuerProps.getJwksUri(), audience);
+        return authenticationManagerFor(issuerProps.getIssuerUri(), issuerProps.getJwksUri(), audience, false);
     }
 
     private String defaultAudience() {
         return fineractProperties.getSecurity().getOidcFederation().getAudience();
     }
 
-    private AuthenticationManager authenticationManagerFor(String issuerUri, String jwksUri, String audience) {
-        NimbusJwtDecoder decoder = jwksUri != null && !jwksUri.isBlank() ? NimbusJwtDecoder.withJwkSetUri(jwksUri).build()
-                : NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
+    private AuthenticationManager authenticationManagerFor(String issuerUri, String jwksUri, String audience, boolean publicAddressesOnly) {
+        JwkSetUriJwtDecoderBuilder builder = jwksUri != null && !jwksUri.isBlank() ? NimbusJwtDecoder.withJwkSetUri(jwksUri)
+                : NimbusJwtDecoder.withIssuerLocation(issuerUri);
+        if (publicAddressesOnly) {
+            builder.restOperations(publicAddressesOnlyRestOperations());
+        }
+        NimbusJwtDecoder decoder = builder.build();
         decoder.setJwtValidator(tokenValidator(issuerUri, audience));
 
         JwtAuthenticationProvider provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(jwtConverter);
         return provider::authenticate;
+    }
+
+    /**
+     * Fetches discovery documents and key sets only from hosts that resolve to public addresses and does not follow
+     * redirects, as the target of a redirect would not be checked.
+     */
+    private static RestOperations publicAddressesOnlyRestOperations() {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory() {
+
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+                try {
+                    OutboundAddressValidator.validateUrl(connection.getURL().toString(), false);
+                } catch (IllegalArgumentException e) {
+                    throw new IOException("OIDC address not allowed: " + e.getMessage(), e);
+                }
+            }
+        };
+        return new RestTemplate(requestFactory);
     }
 
     /**

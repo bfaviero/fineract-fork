@@ -119,6 +119,10 @@ All global properties are under `fineract.security.oidc-federation.*`.
 | _(empty)_
 | URI sent to the IdP after logout. When blank, defaults to the request's base URL + `/login?logout`.
 
+| `allow-private-addresses`
+| `false`
+| When `false`, the `issuerUri` and `jwksUri` saved through the per-tenant API must use `https` and resolve to public addresses, and the discovery documents and key sets of those issuers are fetched only from public addresses, without following redirects. Set to `true` only when the IdP runs in the internal network and only trusted administrators can change the per-tenant configuration. Does not apply to `issuers[]`.
+
 | `issuers[]`
 | _(empty)_
 | Static per-issuer configuration list (YAML fallback). See <<_yaml_issuer_list_fallback>> for details.
@@ -370,7 +374,7 @@ After deletion, the in-memory `AuthenticationManager` cache entry for that issue
 
 | `issuerUri`
 | Yes
-| Exact value of the JWT `iss` claim. Must be globally unique across all tenants.
+| Exact value of the JWT `iss` claim. Must be globally unique across all tenants: an issuer of another tenant's configuration or of an `issuers[]` entry mapped to another tenant is rejected. Must be an `https` URL on a public address (see `allow-private-addresses`).
 
 | `clientId`
 | Yes
@@ -382,7 +386,7 @@ After deletion, the in-memory `AuthenticationManager` cache entry for that issue
 
 | `jwksUri`
 | No
-| JWK Set URI for JWT signature verification. Derived from `issuerUri` via OIDC discovery if absent.
+| JWK Set URI for JWT signature verification. Derived from `issuerUri` via OIDC discovery if absent. Must be an `https` URL on a public address (see `allow-private-addresses`).
 
 | `usernameClaim`
 | No (default: `preferred_username`)

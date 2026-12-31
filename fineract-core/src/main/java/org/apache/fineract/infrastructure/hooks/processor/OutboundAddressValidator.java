@@ -29,9 +29,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Decides whether an outbound (webhook) request may be sent to an address. Only http and https are allowed and, unless
- * private addresses are explicitly permitted, the host must not resolve to a loopback, any-local, link-local,
- * site-local/private, carrier-grade NAT, unique-local or multicast address.
+ * Decides whether an outbound request (webhooks, OIDC discovery and key sets) may be sent to an address. Only http and
+ * https are allowed and, unless private addresses are explicitly permitted, the host must not resolve to a loopback,
+ * any-local, link-local, site-local/private, carrier-grade NAT, unique-local or multicast address.
  */
 public final class OutboundAddressValidator {
 

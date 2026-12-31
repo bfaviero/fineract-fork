@@ -35,12 +35,20 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
+import java.net.URI;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
+import org.apache.fineract.infrastructure.core.config.FineractProperties;
+import org.apache.fineract.infrastructure.core.config.FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties;
+import org.apache.fineract.infrastructure.core.config.FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties.OidcIssuerProperties;
 import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
+import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidationException;
 import org.apache.fineract.infrastructure.core.exception.ResourceNotFoundException;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
+import org.apache.fineract.infrastructure.hooks.processor.OutboundAddressValidator;
 import org.apache.fineract.infrastructure.security.data.TenantOidcConfigData;
 import org.apache.fineract.infrastructure.security.domain.OidcFederationType;
 import org.apache.fineract.infrastructure.security.event.TenantOidcConfigChangedEvent;
@@ -69,6 +77,7 @@ public class TenantOidcConfigApiResource {
     private final PlatformSecurityContext context;
     private final TenantOidcConfigService tenantOidcConfigService;
     private final ApplicationEventPublisher eventPublisher;
+    private final FineractProperties fineractProperties;
 
     @GET
     @Produces(MediaType.APPLICATION_JSON)
@@ -179,10 +188,57 @@ public class TenantOidcConfigApiResource {
                 existing != null ? existing.getPostLogoutRedirectUri() : null);
         boolean enabled = obj.has("enabled") ? obj.get("enabled").getAsBoolean() : (existing == null || existing.isEnabled());
 
+        validateIssuerAndKeySet(tenantId, issuerUri, jwksUri, existing);
+
         return TenantOidcConfig.builder().id(existing != null ? existing.getId() : null).tenantId(tenantId)
                 .providerType(OidcFederationType.valueOf(providerTypeStr.toUpperCase(Locale.ROOT))).issuerUri(issuerUri).clientId(clientId)
                 .clientSecret(clientSecret).jwksUri(jwksUri).usernameClaim(usernameClaim).scopes(scopes)
                 .postLogoutRedirectUri(postLogoutRedirectUri).enabled(enabled).build();
+    }
+
+    /**
+     * The issuer must not be one that is mapped to another tenant, either statically (issuers[]) or by another tenant's
+     * config. The issuer (used for discovery) and key set addresses are fetched by the server, thus they must use https
+     * and resolve to public addresses unless the operator allows private addresses. Addresses that are not changed by
+     * an update are not checked again.
+     */
+    private void validateIssuerAndKeySet(String tenantId, String issuerUri, String jwksUri, TenantOidcConfig existing) {
+        FineractSecurityOidcFederationProperties oidc = fineractProperties.getSecurity() != null
+                ? fineractProperties.getSecurity().getOidcFederation()
+                : null;
+        if (issuerUri != null) {
+            assertIssuerNotMappedToOtherTenant(tenantId, issuerUri, oidc != null ? oidc.getIssuers() : List.of());
+        }
+        boolean allowPrivateAddresses = oidc != null && oidc.isAllowPrivateAddresses();
+        if (issuerUri != null && (existing == null || !issuerUri.equals(existing.getIssuerUri()))) {
+            validateFetchedUrl("issuerUri", issuerUri, allowPrivateAddresses);
+        }
+        if (jwksUri != null && !jwksUri.isBlank() && (existing == null || !jwksUri.equals(existing.getJwksUri()))) {
+            validateFetchedUrl("jwksUri", jwksUri, allowPrivateAddresses);
+        }
+    }
+
+    private void assertIssuerNotMappedToOtherTenant(String tenantId, String issuerUri, List<OidcIssuerProperties> staticIssuers) {
+        boolean staticIssuerOfOtherTenant = staticIssuers != null && staticIssuers.stream()
+                .anyMatch(issuer -> issuerUri.equals(issuer.getIssuerUri()) && !Objects.equals(tenantId, issuer.getTenantId()));
+        boolean savedForOtherTenant = tenantOidcConfigService.findByIssuerUri(issuerUri)
+                .filter(config -> !Objects.equals(tenantId, config.getTenantId())).isPresent();
+        if (staticIssuerOfOtherTenant || savedForOtherTenant) {
+            throw new PlatformApiDataValidationException("error.msg.tenant.oidc.config.issuerUri.in.use",
+                    "The issuer is already mapped to another tenant", "issuerUri", issuerUri);
+        }
+    }
+
+    private void validateFetchedUrl(String parameterName, String url, boolean allowPrivateAddresses) {
+        try {
+            if (!allowPrivateAddresses && !"https".equalsIgnoreCase(URI.create(url).getScheme())) {
+                throw new IllegalArgumentException("Only https URLs are allowed");
+            }
+            OutboundAddressValidator.validateUrl(url, allowPrivateAddresses);
+        } catch (IllegalArgumentException e) {
+            throw new PlatformApiDataValidationException("error.msg.tenant.oidc.config." + parameterName + ".not.allowed",
+                    parameterName + " is not allowed: " + e.getMessage(), parameterName, e, url);
+        }
     }
 
     private String getStringOrDefault(com.google.gson.JsonObject obj, String key, String defaultValue) {
