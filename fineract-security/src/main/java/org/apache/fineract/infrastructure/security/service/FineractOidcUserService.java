@@ -65,7 +65,7 @@ public class FineractOidcUserService {
      */
     public AppUser resolveUser(Jwt jwt, String username) {
         String email = jwt.getClaimAsString("email");
-        boolean emailVerified = Boolean.TRUE.equals(jwt.getClaimAsBoolean(StandardClaimNames.EMAIL_VERIFIED));
+        boolean emailVerified = emailVerified(jwt);
         String firstName = jwt.getClaimAsString("given_name");
         String lastName = jwt.getClaimAsString("family_name");
 
@@ -85,7 +85,7 @@ public class FineractOidcUserService {
         }
 
         String email = oidcUser.getEmail();
-        boolean emailVerified = Boolean.TRUE.equals(oidcUser.getEmailVerified());
+        boolean emailVerified = emailVerified(oidcUser);
         String firstName = oidcUser.getGivenName();
         String lastName = oidcUser.getFamilyName();
 
@@ -113,6 +113,14 @@ public class FineractOidcUserService {
             log.debug("Resolving OIDC user '{}' again after a concurrent write", username, e);
             return resolutionService.resolveOrCreate(username, email, emailVerified, firstName, lastName, roles);
         }
+    }
+
+    /**
+     * Whether the token says its email is verified: {@code true} or {@code "true"}. Any other value, or none, is not.
+     */
+    private static boolean emailVerified(ClaimAccessor token) {
+        Object claim = token.getClaims().get(StandardClaimNames.EMAIL_VERIFIED);
+        return claim instanceof Boolean flag ? flag : claim instanceof String text && Boolean.parseBoolean(text);
     }
 
     /**
