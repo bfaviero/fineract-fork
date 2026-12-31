@@ -321,6 +321,16 @@ class FineractOidcUserServiceTest {
         verify(resolutionService).resolveOrCreate("alice", "alice@example.com", false, null, null, OidcTokenRoles.undecided());
     }
 
+    @Test
+    void anEmailVerifiedClaimOfAnotherTypeCountsAsNotVerified() {
+        when(resolutionService.resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(mock(AppUser.class));
+
+        service.resolveUser(jwtWithEmail(1), "alice");
+        service.processOidcUser(new DefaultOidcUser(List.of(), idTokenWithEmail(1)), "default");
+
+        verify(resolutionService, times(2)).resolveOrCreate("alice", "alice@example.com", false, null, null, OidcTokenRoles.undecided());
+    }
+
     private static Jwt jwtWithEmail(Object emailVerified) {
         Jwt.Builder builder = Jwt.withTokenValue("token").header("alg", "RS256").issuer(ISSUER).subject("sub-123")
                 .claim("email", "alice@example.com").issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300));
@@ -330,7 +340,7 @@ class FineractOidcUserServiceTest {
         return builder.build();
     }
 
-    private static OidcIdToken idTokenWithEmail(Boolean emailVerified) {
+    private static OidcIdToken idTokenWithEmail(Object emailVerified) {
         OidcIdToken.Builder builder = OidcIdToken.withTokenValue("id-token").issuer(ISSUER).subject("sub-123")
                 .claim("preferred_username", "alice").claim("email", "alice@example.com").issuedAt(Instant.now())
                 .expiresAt(Instant.now().plusSeconds(300));
