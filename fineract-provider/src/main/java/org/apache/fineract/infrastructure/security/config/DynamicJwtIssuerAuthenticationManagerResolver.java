@@ -28,7 +28,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.config.FineractProperties;
 import org.apache.fineract.infrastructure.core.config.FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties.OidcIssuerProperties;
+import org.apache.fineract.infrastructure.core.domain.FineractPlatformTenant;
 import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
+import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.converter.FineractOidcJwtAuthenticationConverter;
 import org.apache.fineract.infrastructure.security.event.TenantOidcConfigChangedEvent;
 import org.apache.fineract.infrastructure.security.service.TenantOidcConfigService;
@@ -36,9 +38,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationManagerResolver;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
@@ -57,6 +62,11 @@ import org.springframework.stereotype.Component;
  * {@link TenantOidcConfigService}).</li>
  * <li>Static {@code issuers[]} list from {@code application.yml} — fallback for dev/CI environments.</li>
  * </ol>
+ *
+ * <p>
+ * A token is accepted only in the tenant its issuer is bound to: the {@code tenantId} of the issuer's DB or YAML entry
+ * or, for a YAML entry without one, the tenant named in the token's tenant claim. The tenant the request runs in (set
+ * in {@link ThreadLocalContextUtil}, possibly from a header) must be that tenant.
  *
  * <p>
  * Built {@link AuthenticationManager} instances are cached in memory keyed by {@code issuerUri}. The cache entry is
@@ -112,23 +122,24 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
     }
 
     private AuthenticationManager buildFromDbConfig(TenantOidcConfig config) {
-        return authenticationManagerFor(config.getIssuerUri(), config.getJwksUri(), defaultAudience());
+        return authenticationManagerFor(config.getIssuerUri(), config.getJwksUri(), defaultAudience(), config.getTenantId());
     }
 
     private AuthenticationManager buildFromYamlIssuer(OidcIssuerProperties issuerProps) {
         String audience = issuerProps.getAudience() != null && !issuerProps.getAudience().isBlank() ? issuerProps.getAudience()
                 : defaultAudience();
-        return authenticationManagerFor(issuerProps.getIssuerUri(), issuerProps.getJwksUri(), audience);
+        return authenticationManagerFor(issuerProps.getIssuerUri(), issuerProps.getJwksUri(), audience, issuerProps.getTenantId());
     }
 
     private String defaultAudience() {
         return fineractProperties.getSecurity().getOidcFederation().getAudience();
     }
 
-    private AuthenticationManager authenticationManagerFor(String issuerUri, String jwksUri, String audience) {
+    private AuthenticationManager authenticationManagerFor(String issuerUri, String jwksUri, String audience, String issuerTenantId) {
         NimbusJwtDecoder decoder = jwksUri != null && !jwksUri.isBlank() ? NimbusJwtDecoder.withJwkSetUri(jwksUri).build()
                 : NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
-        decoder.setJwtValidator(tokenValidator(issuerUri, audience));
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(tokenValidator(issuerUri, audience),
+                tenantValidator(issuerTenantId, fineractProperties.getSecurity().getOidcFederation().getTenantClaimName())));
 
         JwtAuthenticationProvider provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(jwtConverter);
@@ -149,6 +160,24 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
             validators.add(new JwtAudienceValidator(audience));
         }
         return JwtValidators.createDefaultWithValidators(validators);
+    }
+
+    /**
+     * Requires the request's tenant to be the one the issuer is bound to: {@code issuerTenantId} when set, otherwise
+     * the value of the token's {@code tenantClaimName} claim. A token that names no tenant this way is refused, so the
+     * {@code Fineract-Platform-TenantId} header alone never decides which tenant a token is valid for.
+     */
+    static OAuth2TokenValidator<Jwt> tenantValidator(String issuerTenantId, String tenantClaimName) {
+        return jwt -> {
+            String boundTenant = issuerTenantId != null && !issuerTenantId.isBlank() ? issuerTenantId
+                    : tenantClaimName != null && !tenantClaimName.isBlank() ? jwt.getClaimAsString(tenantClaimName) : null;
+            FineractPlatformTenant requestTenant = ThreadLocalContextUtil.getTenant();
+            if (boundTenant != null && requestTenant != null && boundTenant.equals(requestTenant.getTenantIdentifier())) {
+                return OAuth2TokenValidatorResult.success();
+            }
+            return OAuth2TokenValidatorResult
+                    .failure(new OAuth2Error(OAuth2ErrorCodes.INVALID_TOKEN, "The token is not valid for the requested tenant", null));
+        };
     }
 
     private String extractIssuerUnchecked(HttpServletRequest request) {

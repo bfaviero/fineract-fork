@@ -93,7 +93,7 @@ All global properties are under `fineract.security.oidc-federation.*`.
 
 | `tenant-claim-name`
 | `fineract_tenant`
-| JWT claim used to resolve the Fineract tenant ID. Falls back to the `Fineract-Platform-TenantId` header, then the `tenantIdentifier` query parameter.
+| JWT claim used to resolve the Fineract tenant ID. Falls back to the `Fineract-Platform-TenantId` header, then the `tenantIdentifier` query parameter. Whatever the source, a token is accepted only in the tenant its issuer is bound to: the `tenantId` of the issuer's per-tenant configuration or `issuers[]` entry, or else the tenant named in this claim.
 
 | `username-claim`
 | `preferred_username`
@@ -149,7 +149,7 @@ fineract:
           usernameClaim: email
 ----
 <1> Exact value of the JWT `iss` claim. Must match exactly, including trailing slashes.
-<2> Fineract tenant identifier this issuer maps to. Used for tenant resolution when no JWT claim or header is present.
+<2> Fineract tenant identifier this issuer maps to. Tokens of this issuer are accepted only in this tenant. If absent, a token of this issuer must name its tenant in the `tenant-claim-name` claim and is accepted only in that tenant; a token without the claim is rejected with HTTP 401, whatever the `Fineract-Platform-TenantId` header says.
 <3> Optional. If blank or absent, the JWK Set URI is derived automatically from `issuerUri` via OIDC discovery (fetches `{issuerUri}/.well-known/openid-configuration`).
 <4> Optional per-issuer override for the username claim. Falls back to the global `username-claim` property if absent, and while the issuer has a per-tenant configuration.
 <5> Optional per-issuer override for the audience. Falls back to the global `audience` property if absent.
