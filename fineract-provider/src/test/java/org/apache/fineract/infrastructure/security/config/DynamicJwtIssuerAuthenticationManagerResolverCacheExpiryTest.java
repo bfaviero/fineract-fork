@@ -109,6 +109,20 @@ class DynamicJwtIssuerAuthenticationManagerResolverCacheExpiryTest {
                 .satisfies(e -> assertThat(((OAuth2AuthenticationException) e).getError().getErrorCode()).isEqualTo("unknown_issuer"));
     }
 
+    @Test
+    void cacheHitsDoNotExtendTimeToLiveOfCachedManager() {
+        when(tenantOidcConfigService.findByIssuerUri(ISSUER)).thenReturn(Optional.of(keycloakConfig()), Optional.empty());
+        MockHttpServletRequest request = requestWithBearerToken(ISSUER);
+
+        AuthenticationManager first = resolver.resolve(request);
+        ticker.advance(Duration.ofSeconds(40));
+        assertThat(resolver.resolve(request)).isSameAs(first);
+        ticker.advance(Duration.ofSeconds(40));
+
+        assertThatThrownBy(() -> resolver.resolve(request)).isInstanceOf(OAuth2AuthenticationException.class)
+                .satisfies(e -> assertThat(((OAuth2AuthenticationException) e).getError().getErrorCode()).isEqualTo("unknown_issuer"));
+    }
+
     private MockHttpServletRequest requestWithBearerToken(String issuer) {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setRequestURI("/api/v1/clients");
