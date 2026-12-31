@@ -154,6 +154,17 @@ class DynamicJwtIssuerAuthenticationManagerResolverCacheExpiryTest {
                 .satisfies(e -> assertThat(((OAuth2AuthenticationException) e).getError().getErrorCode()).isEqualTo("unknown_issuer"));
     }
 
+    @Test
+    void doesNotContactIdentityProviderWhileBuildingManagerForIssuerWithoutJwksUri() {
+        // Nothing listens on port 1, so a discovery call made while building the manager would fail resolve
+        String issuer = "http://127.0.0.1:1/realms/tenant-b";
+        when(tenantOidcConfigService.findByIssuerUri(issuer)).thenReturn(Optional.of(TenantOidcConfig.builder().id(2L).tenantId("tenant_b")
+                .providerType(OidcFederationType.KEYCLOAK).issuerUri(issuer).clientId("fineract-client").clientSecret("enc-secret")
+                .usernameClaim("preferred_username").scopes("openid,profile,email").enabled(true).build()));
+
+        assertThat(resolver.resolve(requestWithBearerToken(issuer))).isNotNull();
+    }
+
     private MockHttpServletRequest requestWithBearerToken(String issuer) {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setRequestURI("/api/v1/clients");
