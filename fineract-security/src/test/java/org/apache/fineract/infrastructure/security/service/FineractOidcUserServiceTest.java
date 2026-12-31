@@ -297,6 +297,49 @@ class FineractOidcUserServiceTest {
         verify(resolutionService, times(2)).resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any());
     }
 
+    @Test
+    void resolveUserPassesTheEmailAsVerifiedOnlyWhenTheTokenSaysSo() {
+        when(resolutionService.resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(mock(AppUser.class));
+
+        service.resolveUser(jwtWithEmail(true), "alice");
+        service.resolveUser(jwtWithEmail("true"), "alice");
+        service.resolveUser(jwtWithEmail(false), "alice");
+        service.resolveUser(jwtWithEmail(null), "alice");
+
+        verify(resolutionService, times(2)).resolveOrCreate("alice", "alice@example.com", true, null, null, OidcTokenRoles.undecided());
+        verify(resolutionService, times(2)).resolveOrCreate("alice", "alice@example.com", false, null, null, OidcTokenRoles.undecided());
+    }
+
+    @Test
+    void browserLoginPassesTheEmailAsVerifiedOnlyWhenTheTokenSaysSo() {
+        when(resolutionService.resolveOrCreate(any(), any(), anyBoolean(), any(), any(), any())).thenReturn(mock(AppUser.class));
+
+        service.processOidcUser(new DefaultOidcUser(List.of(), idTokenWithEmail(true)), "default");
+        service.processOidcUser(new DefaultOidcUser(List.of(), idTokenWithEmail(null)), "default");
+
+        verify(resolutionService).resolveOrCreate("alice", "alice@example.com", true, null, null, OidcTokenRoles.undecided());
+        verify(resolutionService).resolveOrCreate("alice", "alice@example.com", false, null, null, OidcTokenRoles.undecided());
+    }
+
+    private static Jwt jwtWithEmail(Object emailVerified) {
+        Jwt.Builder builder = Jwt.withTokenValue("token").header("alg", "RS256").issuer(ISSUER).subject("sub-123")
+                .claim("email", "alice@example.com").issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300));
+        if (emailVerified != null) {
+            builder.claim("email_verified", emailVerified);
+        }
+        return builder.build();
+    }
+
+    private static OidcIdToken idTokenWithEmail(Boolean emailVerified) {
+        OidcIdToken.Builder builder = OidcIdToken.withTokenValue("id-token").issuer(ISSUER).subject("sub-123")
+                .claim("preferred_username", "alice").claim("email", "alice@example.com").issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(300));
+        if (emailVerified != null) {
+            builder.claim("email_verified", emailVerified);
+        }
+        return builder.build();
+    }
+
     private static Jwt jwt(String issuer, String claim, Object value) {
         return Jwt.withTokenValue("token").header("alg", "RS256").issuer(issuer).subject("sub-123").claim(claim, value)
                 .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build();

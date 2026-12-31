@@ -143,6 +143,52 @@ class OidcAppUserResolutionServiceImplTest {
     }
 
     @Test
+    void fallsBackToAVerifiedEmailWhenUsernameNotFound() {
+        when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+
+        AppUser result = service.resolveOrCreate("alice", "alice@example.com", true, "Alice", "Smith", OidcTokenRoles.undecided());
+
+        assertThat(result).isSameAs(existingUser);
+        verify(appUserRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void fallsBackToAVerifiedEmailBeforeAutoCreating() {
+        when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(oidcProps.isAutoCreateUser()).thenReturn(true);
+
+        AppUser result = service.resolveOrCreate("alice", "alice@example.com", true, null, null, OidcTokenRoles.undecided());
+
+        assertThat(result).isSameAs(existingUser);
+        verify(appUserRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void leavesRolesOfAUserFoundByEmailAlone() {
+        when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+
+        AppUser result = service.resolveOrCreate("alice", "alice@example.com", true, null, null, tokenRoles(Set.of(), Set.of()));
+
+        assertThat(result).isSameAs(existingUser);
+        verify(existingUser, never()).getRoles();
+        verify(roleRepository, never()).findEnabledByLowerCaseNames(any());
+        verify(appUserRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void rejectsDisabledUserFoundByEmail() {
+        when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(existingUser.isNotEnabled()).thenReturn(true);
+
+        assertThatThrownBy(() -> service.resolveOrCreate("alice", "alice@example.com", true, null, null, OidcTokenRoles.undecided()))
+                .isInstanceOf(DisabledException.class);
+    }
+
+    @Test
     void autoCreatedUserDoesNotTakeTheEmailOfAnActiveUser() {
         when(appUserRepository.findAppUserByName("mallory2")).thenReturn(null);
         when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
