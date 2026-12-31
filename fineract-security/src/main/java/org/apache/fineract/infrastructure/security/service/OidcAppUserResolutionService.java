@@ -28,10 +28,10 @@ import org.apache.fineract.useradministration.domain.AppUser;
 public interface OidcAppUserResolutionService {
 
     /**
-     * Looks up an existing AppUser by username, falling back to email. If no match is found and auto-create is enabled,
-     * creates a new user with the supplied attributes and the configured default roles. Throws
-     * {@link org.apache.fineract.infrastructure.security.exception.OidcUserNotFoundException} when the user is not
-     * found and auto-create is disabled.
+     * Looks up an existing AppUser by username. The email is never used to find an existing user. If no match is found
+     * and auto-create is enabled, creates a new user with the supplied attributes and the configured default roles.
+     * Throws {@link org.apache.fineract.infrastructure.security.exception.OidcUserNotFoundException} when the user is
+     * not found and auto-create is disabled.
      *
      * When the token decides the user's roles, a new user also gets the roles it names, and an existing user's roles
      * are brought in line with them.

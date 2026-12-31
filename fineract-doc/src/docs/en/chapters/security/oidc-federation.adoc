@@ -43,7 +43,7 @@ Tenant C (Azure AD) ──► JWT  ──┘         │
                                           │  builds + caches AuthenticationManager
                                           ▼
                               FineractOidcJwtAuthenticationConverter
-                                  │  maps JWT → AppUser (username / email / auto-create)
+                                  │  maps JWT → AppUser (username / auto-create)
                                   ▼
                               Business Logic (AppUser principal — same as Basic Auth)
 ----
@@ -606,9 +606,10 @@ If no tenant can be resolved, the filter chain continues without setting a tenan
 On every authenticated request, `FineractOidcJwtAuthenticationConverter` maps the incoming JWT to a Fineract `AppUser`:
 
 1. Look up by username: the value of the claim named by the `usernameClaim` of the issuer's entry in `issuers[]`, or else by the global `username-claim`.
-2. Fall back to email lookup if the username is not found.
-3. If still not found and `auto-create-user=true`: create a new `AppUser` with a random placeholder password, assigned to the head office (id=1) and the roles listed in `default-roles`.
-4. If not found and `auto-create-user=false`: reject with HTTP 401.
+2. If not found and `auto-create-user=true`: create a new `AppUser` with a random placeholder password, assigned to the head office (id=1) and the roles listed in `default-roles`.
+3. If not found and `auto-create-user=false`: reject with HTTP 401.
+
+The `email` claim is never used to find an existing user, since an identity provider may let an account carry an email address its holder does not own. To sign in an existing Fineract user, the username claim must equal that user's username; it can be set to `email` with `usernameClaim` when the identity provider guarantees that claim.
 
 The resolved `AppUser` is set as the principal in a `FineractJwtAuthenticationToken`, ensuring full compatibility with all existing Fineract services without any code changes.
 
@@ -634,7 +635,7 @@ fineract:
             - Branch Manager
 ----
 
-Whenever a token of such an issuer is resolved to a user, the user's roles are brought in line with the claim: the roles it names are granted, and the roles it does not name are removed. That is at every login in the browser flow, and on every request that carries a Bearer token. It applies to auto-created users and to users that already exist, including users created in Fineract, as long as the token names them through the username claim. A user found by the `email` claim keeps the roles it has.
+Whenever a token of such an issuer is resolved to a user, the user's roles are brought in line with the claim: the roles it names are granted, and the roles it does not name are removed. That is at every login in the browser flow, and on every request that carries a Bearer token. It applies to auto-created users and to users that already exist, including users created in Fineract, as long as the token names them through the username claim.
 
 * The claim is a JSON array of role names, or a string of comma-separated names. A dotted claim name reaches into nested claims when the token has no claim of that literal name, for example `realm_access.roles`.
 * *A token without the claim changes nothing.* Only a token that carries the claim decides the roles; a claim that is present and empty removes them. A claim of any other form, a list with an element that is not a string included, changes nothing either. The Bearer flow reads the access token; the browser login flow reads the ID token and the userinfo response. Check that the IdP puts the claim into the tokens of the flows in use.

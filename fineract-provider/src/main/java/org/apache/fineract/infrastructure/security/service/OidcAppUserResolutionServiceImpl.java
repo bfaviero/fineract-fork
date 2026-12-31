@@ -80,18 +80,8 @@ public class OidcAppUserResolutionServiceImpl implements OidcAppUserResolutionSe
             return synchronizeRoles(user, tokenRoles, oidcConfig);
         }
 
-        // 2. Fallback: lookup by email
-        if (email != null) {
-            user = appUserRepository.findActiveUserByEmail(email);
-            if (user != null) {
-                // The token names another user, so it does not decide the roles of this one.
-                log.debug("OIDC user resolved by email: '{}'", email);
-                checkUsable(user);
-                return user;
-            }
-        }
-
-        // 3. Auto-create when enabled
+        // 2. Auto-create when enabled. The email claim never selects an existing user: an IdP account can carry any
+        // email address, so matching on it would sign the token's holder in as whoever has that address in Fineract.
         if (!oidcConfig.isAutoCreateUser()) {
             log.warn("OIDC user '{}' not found in Fineract and auto-create is disabled", username);
             throw new OidcUserNotFoundException(username);
