@@ -564,6 +564,21 @@ public class AppUser extends AbstractPersistableCustom<Long> implements Platform
         return hasPermissionTo("CHECKER_SUPER_USER");
     }
 
+    public boolean hasAnyCheckerPermission() {
+        if (isCheckerSuperUser()) {
+            return true;
+        }
+        for (final Role role : this.roles) {
+            for (final Permission permission : role.getPermissions()) {
+                final String code = permission.getCode();
+                if (code != null && code.toUpperCase(java.util.Locale.ROOT).endsWith("_CHECKER")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public void validateHasDatatableReadPermission(final String datatable) {
         if (hasNotPermissionForDatatable(datatable, "READ")) {
             throw new NoAuthorizationException("Not authorised to read datatable: " + datatable);
