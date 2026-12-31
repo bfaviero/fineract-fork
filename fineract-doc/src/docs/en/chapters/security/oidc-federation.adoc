@@ -606,7 +606,7 @@ If no tenant can be resolved, the filter chain continues without setting a tenan
 On every authenticated request, `FineractOidcJwtAuthenticationConverter` maps the incoming JWT to a Fineract `AppUser`:
 
 1. Look up by username: the value of the claim named by the `usernameClaim` of the issuer's entry in `issuers[]`, or else by the global `username-claim`.
-2. If not found and `auto-create-user=true`: create a new `AppUser` with a random placeholder password, assigned to the head office (id=1) and the roles listed in `default-roles`.
+2. If not found and `auto-create-user=true`: create a new `AppUser` with a random placeholder password, assigned to the head office (id=1) and the roles listed in `default-roles`. The token's `email` is copied onto the new user unless an active user already has that address.
 3. If not found and `auto-create-user=false`: reject with HTTP 401.
 
 The `email` claim is never used to find an existing user, since an identity provider may let an account carry an email address its holder does not own. To sign in an existing Fineract user, the username claim must equal that user's username; it can be set to `email` with `usernameClaim` when the identity provider guarantees that claim.

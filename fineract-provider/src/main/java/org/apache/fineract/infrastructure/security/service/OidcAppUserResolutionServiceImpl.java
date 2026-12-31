@@ -186,7 +186,9 @@ public class OidcAppUserResolutionServiceImpl implements OidcAppUserResolutionSe
             roles.addAll(granted);
         }
 
-        String resolvedEmail = email != null ? email : username + "@oidc.placeholder";
+        // The email claim is unverified; an address an active user already has stays theirs, e.g. for password resets.
+        boolean emailTaken = email != null && appUserRepository.findActiveUserByEmail(email) != null;
+        String resolvedEmail = email != null && !emailTaken ? email : username + "@oidc.placeholder";
         String resolvedFirstName = firstName != null ? firstName : username;
         String resolvedLastName = lastName != null ? lastName : "";
 
