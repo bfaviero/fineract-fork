@@ -168,8 +168,9 @@ public class ClientChargeWritePlatformServiceImpl implements ClientChargeWritePl
             validatePaymentTransaction(client, clientCharge, fmt, transactionDate, amountPaid);
 
             final Long fundingTransactionId = savingsAccountId == null ? null
-                    : savingsFundingService.withdraw(savingsAccountId, clientCharge.getOfficeId(), clientCharge.getCurrency().getCode(),
-                            chargeDefinition.incomeAccountId() != null, chargePaid, transactionDate, fmt);
+                    : savingsFundingService.withdraw(savingsAccountId, clientCharge.getClient().getId(), clientCharge.getOfficeId(),
+                            clientCharge.getCurrency().getCode(), chargeDefinition.incomeAccountId() != null, chargePaid, transactionDate,
+                            fmt);
 
             // pay the charge
             clientCharge.pay(chargePaid);

@@ -20,6 +20,7 @@ package org.apache.fineract.portfolio.savings.service;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.exception.GeneralPlatformDomainRuleException;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
@@ -55,10 +56,11 @@ public class ClientChargeSavingsFundingServiceImpl implements ClientChargeSaving
     }
 
     @Override
-    public Long withdraw(Long savingsAccountId, Long chargeOfficeId, String chargeCurrency, boolean chargeAccountingEnabled, Money amount,
-            LocalDate date, DateTimeFormatter formatter) {
+    public Long withdraw(Long savingsAccountId, Long chargeClientId, Long chargeOfficeId, String chargeCurrency,
+            boolean chargeAccountingEnabled, Money amount, LocalDate date, DateTimeFormatter formatter) {
         context.authenticatedUser().validateHasPermissionTo("WITHDRAWAL_SAVINGSACCOUNT");
         SavingsAccount account = savingsAccountAssembler.assembleFromInUserScope(savingsAccountId, false);
+        validateOwnership(account, chargeClientId);
         if (account.getClient() != null && account.getClient().isNotActive()) {
             throw new ClientNotActiveException(account.getClient().getId());
         }
@@ -90,6 +92,13 @@ public class ClientChargeSavingsFundingServiceImpl implements ClientChargeSaving
     private Long fundingAccountId(Long savingsTransactionId) {
         return savingsAccountTransactionRepository.findById(savingsTransactionId)
                 .orElseThrow(() -> new SavingsAccountTransactionNotFoundException(null, savingsTransactionId)).getSavingsAccount().getId();
+    }
+
+    static void validateOwnership(SavingsAccount account, Long chargeClientId) {
+        if (account.getClient() == null || !Objects.equals(account.getClient().getId(), chargeClientId)) {
+            throw new GeneralPlatformDomainRuleException("error.msg.client.charge.savings.account.client.mismatch",
+                    "The savings account must belong to the client that owes the charge");
+        }
     }
 
     static void validateFunding(SavingsAccount account, Long chargeOfficeId, String chargeCurrency, boolean chargeAccountingEnabled) {

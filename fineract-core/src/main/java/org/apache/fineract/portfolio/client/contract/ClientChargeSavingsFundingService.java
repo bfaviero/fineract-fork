@@ -30,9 +30,12 @@ public interface ClientChargeSavingsFundingService {
     /** Lock the savings account before acquiring the client charge lock. */
     void lockAccount(Long savingsAccountId);
 
-    /** Withdraw the rounded payment amount and return the persisted savings transaction ID. */
-    Long withdraw(Long savingsAccountId, Long chargeOfficeId, String chargeCurrency, boolean chargeAccountingEnabled, Money amount,
-            LocalDate date, DateTimeFormatter formatter);
+    /**
+     * Withdraw the rounded payment amount and return the persisted savings transaction ID. The savings account must
+     * belong to the client that owes the charge.
+     */
+    Long withdraw(Long savingsAccountId, Long chargeClientId, Long chargeOfficeId, String chargeCurrency, boolean chargeAccountingEnabled,
+            Money amount, LocalDate date, DateTimeFormatter formatter);
 
     /** Authorize undo and lock the funding account before acquiring any client charge locks. */
     void lockForUndo(Long savingsTransactionId);

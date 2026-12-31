@@ -59,13 +59,14 @@ class ClientChargeSavingsFundingServiceImplTest {
         SavingsAccountAssembler assembler = mock(SavingsAccountAssembler.class);
         SavingsAccount account = savings("USD", 1L);
         Client owner = mock(Client.class);
+        when(owner.getId()).thenReturn(7L);
         when(owner.isNotActive()).thenReturn(true);
         when(account.getClient()).thenReturn(owner);
         when(assembler.assembleFromInUserScope(10L, false)).thenReturn(account);
         assertThrows(ClientNotActiveException.class,
                 () -> new ClientChargeSavingsFundingServiceImpl(context, assembler, mock(SavingsAccountDomainService.class),
                         mock(SavingsAccountTransactionRepository.class), mock(SavingsAccountWritePlatformService.class))
-                        .withdraw(10L, 1L, "USD", false, mock(Money.class), LocalDate.of(2026, 11, 5), DateTimeFormatter.ISO_DATE));
+                        .withdraw(10L, 7L, 1L, "USD", false, mock(Money.class), LocalDate.of(2026, 11, 5), DateTimeFormatter.ISO_DATE));
     }
 
     @Test
@@ -76,6 +77,9 @@ class ClientChargeSavingsFundingServiceImplTest {
         SavingsAccountAssembler assembler = mock(SavingsAccountAssembler.class);
         SavingsAccountDomainService domain = mock(SavingsAccountDomainService.class);
         SavingsAccount account = savings("USD", 1L);
+        Client owner = mock(Client.class);
+        when(owner.getId()).thenReturn(7L);
+        when(account.getClient()).thenReturn(owner);
         when(account.isWithdrawalFeeApplicableForTransfer()).thenReturn(true);
         when(assembler.assembleFromInUserScope(10L, false)).thenReturn(account);
         Money amount = mock(Money.class);
@@ -89,7 +93,7 @@ class ClientChargeSavingsFundingServiceImplTest {
         when(withdrawal.getId()).thenReturn(12L);
         assertEquals(12L,
                 new ClientChargeSavingsFundingServiceImpl(context, assembler, domain, mock(SavingsAccountTransactionRepository.class),
-                        mock(SavingsAccountWritePlatformService.class)).withdraw(10L, 1L, "USD", false, amount, date, formatter));
+                        mock(SavingsAccountWritePlatformService.class)).withdraw(10L, 7L, 1L, "USD", false, amount, date, formatter));
 
         verify(user).validateHasPermissionTo("WITHDRAWAL_SAVINGSACCOUNT");
         ArgumentCaptor<SavingsTransactionBooleanValues> options = ArgumentCaptor.forClass(SavingsTransactionBooleanValues.class);
