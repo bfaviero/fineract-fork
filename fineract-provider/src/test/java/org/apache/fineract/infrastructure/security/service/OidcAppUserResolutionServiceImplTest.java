@@ -143,6 +143,34 @@ class OidcAppUserResolutionServiceImplTest {
     }
 
     @Test
+    void autoCreatedUserDoesNotTakeTheEmailOfAnActiveUser() {
+        when(appUserRepository.findAppUserByName("mallory2")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(oidcProps.isAutoCreateUser()).thenReturn(true);
+        when(oidcProps.getDefaultRoles()).thenReturn("");
+        when(officeRepository.findById(1L)).thenReturn(Optional.of(headOffice));
+        when(appUserRepository.saveAndFlush(any(AppUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AppUser result = service.resolveOrCreate("mallory2", "alice@example.com", null, null, OidcTokenRoles.undecided());
+
+        assertThat(result.getEmail()).isNotEqualTo("alice@example.com");
+    }
+
+    @Test
+    void autoCreatedUserKeepsAnEmailNoActiveUserHas() {
+        when(appUserRepository.findAppUserByName("newuser")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("new@example.com")).thenReturn(null);
+        when(oidcProps.isAutoCreateUser()).thenReturn(true);
+        when(oidcProps.getDefaultRoles()).thenReturn("");
+        when(officeRepository.findById(1L)).thenReturn(Optional.of(headOffice));
+        when(appUserRepository.saveAndFlush(any(AppUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AppUser result = service.resolveOrCreate("newuser", "new@example.com", null, null, OidcTokenRoles.undecided());
+
+        assertThat(result.getEmail()).isEqualTo("new@example.com");
+    }
+
+    @Test
     void throwsOidcUserNotFoundWhenUserMissingAndAutoCreateDisabled() {
         when(appUserRepository.findAppUserByName("ghost")).thenReturn(null);
         when(appUserRepository.findActiveUserByEmail("ghost@example.com")).thenReturn(null);
