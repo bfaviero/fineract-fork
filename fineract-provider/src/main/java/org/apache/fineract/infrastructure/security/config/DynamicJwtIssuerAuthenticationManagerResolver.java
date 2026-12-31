@@ -102,7 +102,14 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
         if (issuer == null) {
             throw new OAuth2AuthenticationException(new OAuth2Error("missing_issuer", "Cannot determine JWT issuer from request", null));
         }
-        return managerCache.asMap().computeIfAbsent(issuer, this::buildAuthenticationManager);
+        // Not asMap().computeIfAbsent: Guava counts its hits as writes, which would stop busy issuers from expiring
+        AuthenticationManager cached = managerCache.getIfPresent(issuer);
+        if (cached != null) {
+            return cached;
+        }
+        AuthenticationManager manager = buildAuthenticationManager(issuer);
+        managerCache.put(issuer, manager);
+        return manager;
     }
 
     private AuthenticationManager buildAuthenticationManager(String issuerUri) {
