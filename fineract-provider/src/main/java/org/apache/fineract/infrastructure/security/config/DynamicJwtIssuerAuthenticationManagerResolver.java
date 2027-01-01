@@ -18,13 +18,14 @@
  */
 package org.apache.fineract.infrastructure.security.config;
 
+import com.google.common.base.Ticker;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import com.nimbusds.jwt.JWTParser;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.config.FineractProperties;
 import org.apache.fineract.infrastructure.core.config.FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties.OidcIssuerProperties;
@@ -34,6 +35,7 @@ import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.infrastructure.security.converter.FineractOidcJwtAuthenticationConverter;
 import org.apache.fineract.infrastructure.security.event.TenantOidcConfigChangedEvent;
 import org.apache.fineract.infrastructure.security.service.TenantOidcConfigService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.event.EventListener;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -46,10 +48,12 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTypeValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
@@ -70,11 +74,11 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * Built {@link AuthenticationManager} instances are cached in memory keyed by {@code issuerUri}. The cache entry is
- * invalidated via {@link #evictFromCache(String)} when the DB config changes.
+ * invalidated via {@link #evictFromCache(String)} when the DB config changes in this instance, and expires after
+ * {@link TenantOidcConfigService#CACHE_TIME_TO_LIVE} so that a change made through another instance applies here too.
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 @ConditionalOnProperty("fineract.security.oidc-federation.enabled")
 public class DynamicJwtIssuerAuthenticationManagerResolver implements AuthenticationManagerResolver<HttpServletRequest> {
 
@@ -88,7 +92,21 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
     private static final List<String> ACCEPTED_TOKEN_TYPES = List.of("JWT", "at+jwt", "application/at+jwt");
 
     // issuerUri → AuthenticationManager (cached after first build)
-    private final ConcurrentHashMap<String, AuthenticationManager> managerCache = new ConcurrentHashMap<>();
+    private final Cache<String, AuthenticationManager> managerCache;
+
+    @Autowired
+    public DynamicJwtIssuerAuthenticationManagerResolver(TenantOidcConfigService tenantOidcConfigService,
+            FineractOidcJwtAuthenticationConverter jwtConverter, FineractProperties fineractProperties) {
+        this(tenantOidcConfigService, jwtConverter, fineractProperties, Ticker.systemTicker());
+    }
+
+    DynamicJwtIssuerAuthenticationManagerResolver(TenantOidcConfigService tenantOidcConfigService,
+            FineractOidcJwtAuthenticationConverter jwtConverter, FineractProperties fineractProperties, Ticker ticker) {
+        this.tenantOidcConfigService = tenantOidcConfigService;
+        this.jwtConverter = jwtConverter;
+        this.fineractProperties = fineractProperties;
+        this.managerCache = CacheBuilder.newBuilder().ticker(ticker).expireAfterWrite(TenantOidcConfigService.CACHE_TIME_TO_LIVE).build();
+    }
 
     @Override
     public AuthenticationManager resolve(HttpServletRequest request) {
@@ -96,7 +114,13 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
         if (issuer == null) {
             throw new OAuth2AuthenticationException(new OAuth2Error("missing_issuer", "Cannot determine JWT issuer from request", null));
         }
-        return managerCache.computeIfAbsent(issuer, this::buildAuthenticationManager);
+        // Guava counts asMap().computeIfAbsent hits as writes, which would stop busy issuers from expiring
+        AuthenticationManager cached = managerCache.getIfPresent(issuer);
+        if (cached != null) {
+            return cached;
+        }
+        // Atomic on a miss so an eviction during the build waits for it and then removes its result
+        return managerCache.asMap().computeIfAbsent(issuer, this::buildAuthenticationManager);
     }
 
     private AuthenticationManager buildAuthenticationManager(String issuerUri) {
@@ -136,10 +160,21 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
     }
 
     private AuthenticationManager authenticationManagerFor(String issuerUri, String jwksUri, String audience, String issuerTenantId) {
-        NimbusJwtDecoder decoder = jwksUri != null && !jwksUri.isBlank() ? NimbusJwtDecoder.withJwkSetUri(jwksUri).build()
-                : NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(tokenValidator(issuerUri, audience),
-                tenantValidator(issuerTenantId, fineractProperties.getSecurity().getOidcFederation().getTenantClaimName())));
+        OAuth2TokenValidator<Jwt> validator = new DelegatingOAuth2TokenValidator<>(tokenValidator(issuerUri, audience),
+                tenantValidator(issuerTenantId, fineractProperties.getSecurity().getOidcFederation().getTenantClaimName()));
+        JwtDecoder decoder;
+        if (jwksUri != null && !jwksUri.isBlank()) {
+            NimbusJwtDecoder jwksDecoder = NimbusJwtDecoder.withJwkSetUri(jwksUri).build();
+            jwksDecoder.setJwtValidator(validator);
+            decoder = jwksDecoder;
+        } else {
+            // OIDC discovery is an HTTP call: defer it to the first token so it does not run under the cache's lock
+            decoder = new SupplierJwtDecoder(() -> {
+                NimbusJwtDecoder discoveredDecoder = NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
+                discoveredDecoder.setJwtValidator(validator);
+                return discoveredDecoder;
+            });
+        }
 
         JwtAuthenticationProvider provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(jwtConverter);
@@ -198,7 +233,7 @@ public class DynamicJwtIssuerAuthenticationManagerResolver implements Authentica
      * {@code m_tenant_oidc_config} record so the next request rebuilds the decoder from the fresh DB state.
      */
     public void evictFromCache(String issuerUri) {
-        managerCache.remove(issuerUri);
+        managerCache.invalidate(issuerUri);
         log.info("Evicted AuthenticationManager cache for issuer: {}", issuerUri);
     }
 

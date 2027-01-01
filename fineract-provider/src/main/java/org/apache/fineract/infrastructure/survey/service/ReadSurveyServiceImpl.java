@@ -27,6 +27,7 @@ import org.apache.fineract.infrastructure.dataqueries.api.DataTableApiConstant;
 import org.apache.fineract.infrastructure.dataqueries.data.DatatableData;
 import org.apache.fineract.infrastructure.dataqueries.data.GenericResultsetData;
 import org.apache.fineract.infrastructure.dataqueries.data.ResultsetColumnHeaderData;
+import org.apache.fineract.infrastructure.dataqueries.exception.DatatableNotFoundException;
 import org.apache.fineract.infrastructure.dataqueries.service.DatatableReadService;
 import org.apache.fineract.infrastructure.dataqueries.service.GenericDataService;
 import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
@@ -204,8 +205,13 @@ public class ReadSurveyServiceImpl implements ReadSurveyService {
 
     @Override
     public GenericResultsetData retrieveSurveyEntry(String surveyName, Long clientId, Long entryId) {
+        this.context.authenticatedUser().validateHasDatatableReadPermission(surveyName);
+        sqlValidator.validate(surveyName);
+        final String registeredSurveyName = retrievePermittedSurveyName(surveyName);
+        if (registeredSurveyName == null) {
+            throw new DatatableNotFoundException(surveyName);
+        }
 
-        return datatableReadService.retrieveDataTableGenericResultSet(surveyName, clientId, null, entryId);
-
+        return datatableReadService.retrieveDataTableGenericResultSet(registeredSurveyName, clientId, null, entryId);
     }
 }

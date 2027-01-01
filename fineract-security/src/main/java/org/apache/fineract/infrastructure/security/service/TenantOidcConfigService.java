@@ -18,31 +18,47 @@
  */
 package org.apache.fineract.infrastructure.security.service;
 
+import com.google.common.base.Ticker;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
  * Manages per-tenant OIDC configurations stored in the master database. Maintains an in-process cache keyed by
- * issuerUri to avoid a DB round-trip on every JWT validation. The cache is explicitly invalidated on save/delete, so
- * entries reflect the current DB state.
+ * issuerUri to avoid a DB round-trip on every JWT validation. The cache is invalidated on save/delete in this instance;
+ * entries also expire after {@link #CACHE_TIME_TO_LIVE}, so a change made through another instance applies here within
+ * that time.
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class TenantOidcConfigService {
+
+    public static final Duration CACHE_TIME_TO_LIVE = Duration.ofMinutes(1);
 
     private final TenantOidcConfigRepository repository;
     private final PasswordEncryptor passwordEncryptor;
 
-    // In-process cache: issuerUri → config. Invalidated explicitly on write operations.
-    private final ConcurrentHashMap<String, TenantOidcConfig> issuerCache = new ConcurrentHashMap<>();
+    // In-process cache: issuerUri → config.
+    private final Cache<String, TenantOidcConfig> issuerCache;
+
+    @Autowired
+    public TenantOidcConfigService(TenantOidcConfigRepository repository, PasswordEncryptor passwordEncryptor) {
+        this(repository, passwordEncryptor, Ticker.systemTicker());
+    }
+
+    TenantOidcConfigService(TenantOidcConfigRepository repository, PasswordEncryptor passwordEncryptor, Ticker ticker) {
+        this.repository = repository;
+        this.passwordEncryptor = passwordEncryptor;
+        this.issuerCache = CacheBuilder.newBuilder().ticker(ticker).expireAfterWrite(CACHE_TIME_TO_LIVE).build();
+    }
 
     public Optional<TenantOidcConfig> findByIssuerUri(String issuerUri) {
-        TenantOidcConfig cached = issuerCache.get(issuerUri);
+        TenantOidcConfig cached = issuerCache.getIfPresent(issuerUri);
         if (cached != null) {
             return Optional.of(cached);
         }
@@ -64,7 +80,7 @@ public class TenantOidcConfigService {
             config.setClientSecret(passwordEncryptor.encrypt(config.getClientSecret()));
         }
         TenantOidcConfig saved = repository.save(config);
-        issuerCache.remove(saved.getIssuerUri());
+        issuerCache.invalidate(saved.getIssuerUri());
         log.info("Saved OIDC config for tenant: {} (issuer: {})", saved.getTenantId(), saved.getIssuerUri());
         return saved;
     }
@@ -82,7 +98,7 @@ public class TenantOidcConfigService {
 
     public void deleteByTenantId(String tenantId) {
         repository.findByTenantId(tenantId).ifPresent(config -> {
-            issuerCache.remove(config.getIssuerUri());
+            issuerCache.invalidate(config.getIssuerUri());
             repository.deleteByTenantId(tenantId);
             log.info("Deleted OIDC config for tenant: {}", tenantId);
         });
@@ -90,12 +106,12 @@ public class TenantOidcConfigService {
 
     public void evictIssuer(String issuerUri) {
         if (issuerUri != null) {
-            issuerCache.remove(issuerUri);
+            issuerCache.invalidate(issuerUri);
         }
     }
 
     /** Removes all cached entries — useful after bulk changes or on application events. */
     public void evictAll() {
-        issuerCache.clear();
+        issuerCache.invalidateAll();
     }
 }
