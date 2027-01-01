@@ -68,7 +68,8 @@ public class OidcAppUserResolutionServiceImpl implements OidcAppUserResolutionSe
 
     @Override
     @Transactional
-    public AppUser resolveOrCreate(String username, String email, String firstName, String lastName, OidcTokenRoles tokenRoles) {
+    public AppUser resolveOrCreate(String username, String email, boolean emailVerified, String firstName, String lastName,
+            OidcTokenRoles tokenRoles) {
         FineractProperties.FineractSecurityProperties.FineractSecurityOidcFederationProperties oidcConfig = fineractProperties.getSecurity()
                 .getOidcFederation();
 
@@ -80,12 +81,13 @@ public class OidcAppUserResolutionServiceImpl implements OidcAppUserResolutionSe
             return synchronizeRoles(user, tokenRoles, oidcConfig);
         }
 
-        // 2. Fallback: lookup by email
-        if (email != null) {
+        // 2. Fallback: lookup by email, only if the IdP verified it. An IdP account can carry any unverified address,
+        // so matching on one would sign the token's holder in as whoever has that address in Fineract.
+        if (email != null && emailVerified) {
             user = appUserRepository.findActiveUserByEmail(email);
             if (user != null) {
                 // The token names another user, so it does not decide the roles of this one.
-                log.debug("OIDC user resolved by email: '{}'", email);
+                log.debug("OIDC user resolved by verified email: '{}'", email);
                 checkUsable(user);
                 return user;
             }
@@ -196,7 +198,9 @@ public class OidcAppUserResolutionServiceImpl implements OidcAppUserResolutionSe
             roles.addAll(granted);
         }
 
-        String resolvedEmail = email != null ? email : username + "@oidc.placeholder";
+        // An unverified email claim does not take the address of an active user, e.g. for password resets.
+        boolean emailTaken = email != null && appUserRepository.findActiveUserByEmail(email) != null;
+        String resolvedEmail = email != null && !emailTaken ? email : username + "@oidc.placeholder";
         String resolvedFirstName = firstName != null ? firstName : username;
         String resolvedLastName = lastName != null ? lastName : "";
 

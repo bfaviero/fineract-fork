@@ -108,7 +108,7 @@ class OidcAppUserResolutionServiceImplTest {
     void returnsExistingUserFoundByUsername() {
         when(appUserRepository.findAppUserByName("alice")).thenReturn(existingUser);
 
-        AppUser result = service.resolveOrCreate("alice", "alice@example.com", "Alice", "Smith", OidcTokenRoles.undecided());
+        AppUser result = service.resolveOrCreate("alice", "alice@example.com", false, "Alice", "Smith", OidcTokenRoles.undecided());
 
         assertThat(result).isSameAs(existingUser);
         verify(appUserRepository, never()).findActiveUserByEmail(any());
@@ -116,11 +116,50 @@ class OidcAppUserResolutionServiceImplTest {
     }
 
     @Test
-    void fallsBackToEmailWhenUsernameNotFound() {
+    void rejectsUnknownUsernameWhoseEmailMatchesAnExistingUser() {
+        when(appUserRepository.findAppUserByName("mallory2")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(oidcProps.isAutoCreateUser()).thenReturn(false);
+
+        assertThatThrownBy(() -> service.resolveOrCreate("mallory2", "alice@example.com", false, null, null, OidcTokenRoles.undecided()))
+                .isInstanceOf(OidcUserNotFoundException.class);
+        verify(appUserRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void doesNotResolveToAnExistingUserByEmailWhenAutoCreating() {
+        when(appUserRepository.findAppUserByName("mallory2")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(oidcProps.isAutoCreateUser()).thenReturn(true);
+        when(oidcProps.getDefaultRoles()).thenReturn("");
+        when(officeRepository.findById(1L)).thenReturn(Optional.of(headOffice));
+        AppUser savedUser = org.mockito.Mockito.mock(AppUser.class);
+        when(appUserRepository.saveAndFlush(any(AppUser.class))).thenReturn(savedUser);
+
+        AppUser result = service.resolveOrCreate("mallory2", "alice@example.com", false, null, null, OidcTokenRoles.undecided());
+
+        assertThat(result).isSameAs(savedUser).isNotSameAs(existingUser);
+        verify(appUserRepository).saveAndFlush(argThat(user -> "mallory2".equals(user.getUsername())));
+    }
+
+    @Test
+    void fallsBackToAVerifiedEmailWhenUsernameNotFound() {
         when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
         when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
 
-        AppUser result = service.resolveOrCreate("alice", "alice@example.com", "Alice", "Smith", OidcTokenRoles.undecided());
+        AppUser result = service.resolveOrCreate("alice", "alice@example.com", true, "Alice", "Smith", OidcTokenRoles.undecided());
+
+        assertThat(result).isSameAs(existingUser);
+        verify(appUserRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void fallsBackToAVerifiedEmailBeforeAutoCreating() {
+        when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(oidcProps.isAutoCreateUser()).thenReturn(true);
+
+        AppUser result = service.resolveOrCreate("alice", "alice@example.com", true, null, null, OidcTokenRoles.undecided());
 
         assertThat(result).isSameAs(existingUser);
         verify(appUserRepository, never()).saveAndFlush(any());
@@ -131,12 +170,50 @@ class OidcAppUserResolutionServiceImplTest {
         when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
         when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
 
-        AppUser result = service.resolveOrCreate("alice", "alice@example.com", null, null, tokenRoles(Set.of(), Set.of()));
+        AppUser result = service.resolveOrCreate("alice", "alice@example.com", true, null, null, tokenRoles(Set.of(), Set.of()));
 
         assertThat(result).isSameAs(existingUser);
         verify(existingUser, never()).getRoles();
         verify(roleRepository, never()).findEnabledByLowerCaseNames(any());
         verify(appUserRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void rejectsDisabledUserFoundByEmail() {
+        when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(existingUser.isNotEnabled()).thenReturn(true);
+
+        assertThatThrownBy(() -> service.resolveOrCreate("alice", "alice@example.com", true, null, null, OidcTokenRoles.undecided()))
+                .isInstanceOf(DisabledException.class);
+    }
+
+    @Test
+    void autoCreatedUserDoesNotTakeTheEmailOfAnActiveUser() {
+        when(appUserRepository.findAppUserByName("mallory2")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
+        when(oidcProps.isAutoCreateUser()).thenReturn(true);
+        when(oidcProps.getDefaultRoles()).thenReturn("");
+        when(officeRepository.findById(1L)).thenReturn(Optional.of(headOffice));
+        when(appUserRepository.saveAndFlush(any(AppUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AppUser result = service.resolveOrCreate("mallory2", "alice@example.com", false, null, null, OidcTokenRoles.undecided());
+
+        assertThat(result.getEmail()).isNotEqualTo("alice@example.com");
+    }
+
+    @Test
+    void autoCreatedUserKeepsAnEmailNoActiveUserHas() {
+        when(appUserRepository.findAppUserByName("newuser")).thenReturn(null);
+        when(appUserRepository.findActiveUserByEmail("new@example.com")).thenReturn(null);
+        when(oidcProps.isAutoCreateUser()).thenReturn(true);
+        when(oidcProps.getDefaultRoles()).thenReturn("");
+        when(officeRepository.findById(1L)).thenReturn(Optional.of(headOffice));
+        when(appUserRepository.saveAndFlush(any(AppUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AppUser result = service.resolveOrCreate("newuser", "new@example.com", false, null, null, OidcTokenRoles.undecided());
+
+        assertThat(result.getEmail()).isEqualTo("new@example.com");
     }
 
     @Test
@@ -146,7 +223,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(oidcProps.isAutoCreateUser()).thenReturn(false);
 
         assertThatThrownBy(() ->
-                service.resolveOrCreate("ghost", "ghost@example.com", "Ghost", "User", OidcTokenRoles.undecided()))
+                service.resolveOrCreate("ghost", "ghost@example.com", false, "Ghost", "User", OidcTokenRoles.undecided()))
                 .isInstanceOf(OidcUserNotFoundException.class)
                 .extracting(e -> ((OidcUserNotFoundException) e).getSubject())
                 .isEqualTo("ghost");
@@ -163,7 +240,7 @@ class OidcAppUserResolutionServiceImplTest {
         AppUser savedUser = org.mockito.Mockito.mock(AppUser.class);
         when(appUserRepository.saveAndFlush(any(AppUser.class))).thenReturn(savedUser);
 
-        AppUser result = service.resolveOrCreate("newuser", "new@example.com", "New", "User", OidcTokenRoles.undecided());
+        AppUser result = service.resolveOrCreate("newuser", "new@example.com", false, "New", "User", OidcTokenRoles.undecided());
 
         assertThat(result).isSameAs(savedUser);
         verify(appUserRepository).saveAndFlush(any(AppUser.class));
@@ -177,7 +254,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(officeRepository.findById(1L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() ->
-                service.resolveOrCreate("newuser", "new@example.com", "New", "User", OidcTokenRoles.undecided()))
+                service.resolveOrCreate("newuser", "new@example.com", false, "New", "User", OidcTokenRoles.undecided()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Head office");
     }
@@ -188,7 +265,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(oidcProps.isAutoCreateUser()).thenReturn(false);
 
         assertThatThrownBy(() ->
-                service.resolveOrCreate("alice", null, "Alice", "Smith", OidcTokenRoles.undecided()))
+                service.resolveOrCreate("alice", null, false, "Alice", "Smith", OidcTokenRoles.undecided()))
                 .isInstanceOf(OidcUserNotFoundException.class);
 
         verify(appUserRepository, never()).findActiveUserByEmail(any());
@@ -198,7 +275,7 @@ class OidcAppUserResolutionServiceImplTest {
     void leavesRolesOfExistingUserAloneWhenTheTokenDoesNotDecideThem() {
         when(appUserRepository.findAppUserByName("alice")).thenReturn(existingUser);
 
-        AppUser result = service.resolveOrCreate("alice", null, null, null, OidcTokenRoles.undecided());
+        AppUser result = service.resolveOrCreate("alice", null, false, null, null, OidcTokenRoles.undecided());
 
         assertThat(result).isSameAs(existingUser);
         verify(existingUser, never()).getRoles();
@@ -214,7 +291,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(oidcProps.getDefaultRoles()).thenReturn("");
         when(roleRepository.findEnabledByLowerCaseNames(Set.of("auditor", "no such role"))).thenReturn(List.of(auditor));
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of("Auditor", "No Such Role"), Set.of()));
+        service.resolveOrCreate("alice", null, false, null, null, tokenRoles(Set.of("Auditor", "No Such Role"), Set.of()));
 
         assertThat(current).containsExactly(auditor);
         verify(appUserRepository).saveAndFlush(existingUser);
@@ -225,7 +302,7 @@ class OidcAppUserResolutionServiceImplTest {
         Set<Role> current = existingUserWithRoles(role("Teller"));
         when(oidcProps.getDefaultRoles()).thenReturn("");
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of(), Set.of()));
+        service.resolveOrCreate("alice", null, false, null, null, tokenRoles(Set.of(), Set.of()));
 
         assertThat(current).isEmpty();
         verify(roleRepository, never()).findEnabledByLowerCaseNames(any());
@@ -238,7 +315,7 @@ class OidcAppUserResolutionServiceImplTest {
         Set<Role> current = existingUserWithRoles(readOnly, role("Teller"));
         when(oidcProps.getDefaultRoles()).thenReturn("Read-Only Role");
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of(), Set.of()));
+        service.resolveOrCreate("alice", null, false, null, null, tokenRoles(Set.of(), Set.of()));
 
         assertThat(current).containsExactly(readOnly);
     }
@@ -252,7 +329,8 @@ class OidcAppUserResolutionServiceImplTest {
         when(oidcProps.getDefaultRoles()).thenReturn("");
         when(roleRepository.findEnabledByLowerCaseNames(Set.of("auditor"))).thenReturn(List.of(auditor));
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of("Auditor", "Branch Manager"), Set.of("teller", "auditor")));
+        service.resolveOrCreate("alice", null, false, null, null,
+                tokenRoles(Set.of("Auditor", "Branch Manager"), Set.of("teller", "auditor")));
 
         // Super user is not managed, so it stays; Branch Manager is not managed, so it is not even looked up.
         assertThat(current).containsExactlyInAnyOrder(superUser, auditor);
@@ -264,7 +342,7 @@ class OidcAppUserResolutionServiceImplTest {
         Set<Role> current = existingUserWithRoles(role("Teller"));
         when(oidcProps.getDefaultRoles()).thenReturn("");
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of("Teller", "Super user"), Set.of("teller")));
+        service.resolveOrCreate("alice", null, false, null, null, tokenRoles(Set.of("Teller", "Super user"), Set.of("teller")));
 
         assertThat(current).hasSize(1);
         verify(roleRepository, never()).findEnabledByLowerCaseNames(any());
@@ -276,7 +354,7 @@ class OidcAppUserResolutionServiceImplTest {
         existingUserWithRoles(role("Teller"));
         when(oidcProps.getDefaultRoles()).thenReturn("");
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of("teller"), Set.of()));
+        service.resolveOrCreate("alice", null, false, null, null, tokenRoles(Set.of("teller"), Set.of()));
 
         verify(roleRepository, never()).findEnabledByLowerCaseNames(any());
         verify(appUserRepository, never()).saveAndFlush(any());
@@ -289,7 +367,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(oidcProps.getDefaultRoles()).thenReturn("");
         when(roleRepository.findEnabledByLowerCaseNames(Set.of("role of another system"))).thenReturn(List.of());
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of("Teller", "Role Of Another System"), Set.of()));
+        service.resolveOrCreate("alice", null, false, null, null, tokenRoles(Set.of("Teller", "Role Of Another System"), Set.of()));
 
         verify(roleRepository).findEnabledByLowerCaseNames(Set.of("role of another system"));
         verify(appUserRepository, never()).saveAndFlush(any());
@@ -302,7 +380,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(cacheManager.getCache("users")).thenReturn(usersCache);
         when(cacheManager.getCache("usersByUsername")).thenReturn(usersByUsernameCache);
 
-        service.resolveOrCreate("alice", null, null, null, tokenRoles(Set.of(), Set.of()));
+        service.resolveOrCreate("alice", null, false, null, null, tokenRoles(Set.of(), Set.of()));
 
         verify(usersCache).clear();
         verify(usersByUsernameCache).clear();
@@ -320,7 +398,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(officeRepository.findById(1L)).thenReturn(Optional.of(headOffice));
         when(appUserRepository.saveAndFlush(any(AppUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        service.resolveOrCreate("newuser", null, null, null, tokenRoles(Set.of("Teller", "Super user"), Set.of("teller")));
+        service.resolveOrCreate("newuser", null, false, null, null, tokenRoles(Set.of("Teller", "Super user"), Set.of("teller")));
 
         verify(appUserRepository).saveAndFlush(argThat(user -> user.getRoles().equals(Set.of(readOnly, teller))));
     }
@@ -335,7 +413,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(officeRepository.findById(1L)).thenReturn(Optional.of(headOffice));
         when(appUserRepository.saveAndFlush(any(AppUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        service.resolveOrCreate("newuser", null, null, null, OidcTokenRoles.undecided());
+        service.resolveOrCreate("newuser", null, false, null, null, OidcTokenRoles.undecided());
 
         verify(roleRepository, never()).findEnabledByLowerCaseNames(any());
         verify(appUserRepository).saveAndFlush(argThat(user -> user.getRoles().equals(Set.of(readOnly))));
@@ -364,7 +442,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(appUserRepository.findAppUserByName("alice")).thenReturn(existingUser);
         when(existingUser.isNotEnabled()).thenReturn(true);
 
-        assertThatThrownBy(() -> service.resolveOrCreate("alice", "alice@example.com", null, null, OidcTokenRoles.undecided()))
+        assertThatThrownBy(() -> service.resolveOrCreate("alice", "alice@example.com", false, null, null, OidcTokenRoles.undecided()))
                 .isInstanceOf(DisabledException.class);
         verify(appUserRepository, never()).saveAndFlush(any());
     }
@@ -374,17 +452,7 @@ class OidcAppUserResolutionServiceImplTest {
         when(appUserRepository.findAppUserByName("alice")).thenReturn(existingUser);
         when(existingUser.isDeleted()).thenReturn(true);
 
-        assertThatThrownBy(() -> service.resolveOrCreate("alice", "alice@example.com", null, null, OidcTokenRoles.undecided()))
-                .isInstanceOf(DisabledException.class);
-    }
-
-    @Test
-    void rejectsDisabledUserFoundByEmail() {
-        when(appUserRepository.findAppUserByName("alice")).thenReturn(null);
-        when(appUserRepository.findActiveUserByEmail("alice@example.com")).thenReturn(existingUser);
-        when(existingUser.isNotEnabled()).thenReturn(true);
-
-        assertThatThrownBy(() -> service.resolveOrCreate("alice", "alice@example.com", null, null, OidcTokenRoles.undecided()))
+        assertThatThrownBy(() -> service.resolveOrCreate("alice", "alice@example.com", false, null, null, OidcTokenRoles.undecided()))
                 .isInstanceOf(DisabledException.class);
     }
 }

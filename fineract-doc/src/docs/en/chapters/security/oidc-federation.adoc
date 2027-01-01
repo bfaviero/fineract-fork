@@ -43,7 +43,7 @@ Tenant C (Azure AD) ──► JWT  ──┘         │
                                           │  builds + caches AuthenticationManager
                                           ▼
                               FineractOidcJwtAuthenticationConverter
-                                  │  maps JWT → AppUser (username / email / auto-create)
+                                  │  maps JWT → AppUser (username / verified email / auto-create)
                                   ▼
                               Business Logic (AppUser principal — same as Basic Auth)
 ----
@@ -606,9 +606,11 @@ If no tenant can be resolved, the filter chain continues without setting a tenan
 On every authenticated request, `FineractOidcJwtAuthenticationConverter` maps the incoming JWT to a Fineract `AppUser`:
 
 1. Look up by username: the value of the claim named by the `usernameClaim` of the issuer's entry in `issuers[]`, or else by the global `username-claim`.
-2. Fall back to email lookup if the username is not found.
-3. If still not found and `auto-create-user=true`: create a new `AppUser` with a random placeholder password, assigned to the head office (id=1) and the roles listed in `default-roles`.
+2. Fall back to email lookup if the username is not found, but only when the token has `email_verified=true`.
+3. If still not found and `auto-create-user=true`: create a new `AppUser` with a random placeholder password, assigned to the head office (id=1) and the roles listed in `default-roles`. The token's `email` is copied onto the new user unless an active user already has that address.
 4. If not found and `auto-create-user=false`: reject with HTTP 401.
+
+An unverified `email` claim is never used to find an existing user, since an identity provider may let an account carry an email address its holder does not own. The fallback trusts the identity provider's `email_verified`: check that it only sets it for addresses the user has proven to own.
 
 The resolved `AppUser` is set as the principal in a `FineractJwtAuthenticationToken`, ensuring full compatibility with all existing Fineract services without any code changes.
 

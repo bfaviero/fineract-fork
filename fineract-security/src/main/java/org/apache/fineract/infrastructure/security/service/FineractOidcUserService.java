@@ -40,6 +40,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.core.ClaimAccessor;
 import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.OidcUserInfo;
+import org.springframework.security.oauth2.core.oidc.StandardClaimNames;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
@@ -64,12 +65,13 @@ public class FineractOidcUserService {
      */
     public AppUser resolveUser(Jwt jwt, String username) {
         String email = jwt.getClaimAsString("email");
+        boolean emailVerified = emailVerified(jwt);
         String firstName = jwt.getClaimAsString("given_name");
         String lastName = jwt.getClaimAsString("family_name");
 
         log.debug("Resolving Fineract user for OIDC subject '{}' (username claim: '{}')", jwt.getSubject(), username);
 
-        return resolveOrCreate(username, email, firstName, lastName, extractRoles(jwt));
+        return resolveOrCreate(username, email, emailVerified, firstName, lastName, extractRoles(jwt));
     }
 
     /**
@@ -83,12 +85,13 @@ public class FineractOidcUserService {
         }
 
         String email = oidcUser.getEmail();
+        boolean emailVerified = emailVerified(oidcUser);
         String firstName = oidcUser.getGivenName();
         String lastName = oidcUser.getFamilyName();
 
         log.debug("Processing OIDC user '{}' for tenant '{}'", username, tenantId);
 
-        AppUser appUser = resolveOrCreate(username, email, firstName, lastName, extractRoles(oidcUser));
+        AppUser appUser = resolveOrCreate(username, email, emailVerified, firstName, lastName, extractRoles(oidcUser));
 
         Collection<? extends GrantedAuthority> authorities = appUser.getAuthorities();
         OidcIdToken idToken = oidcUser.getIdToken();
@@ -102,13 +105,22 @@ public class FineractOidcUserService {
      * them writes; the others fail on the same rows and find, on a second try, what the first one wrote. A second
      * failure is not handled here: like any other failure of the resolution it leaves the request unauthenticated.
      */
-    private AppUser resolveOrCreate(String username, String email, String firstName, String lastName, OidcTokenRoles roles) {
+    private AppUser resolveOrCreate(String username, String email, boolean emailVerified, String firstName, String lastName,
+            OidcTokenRoles roles) {
         try {
-            return resolutionService.resolveOrCreate(username, email, firstName, lastName, roles);
+            return resolutionService.resolveOrCreate(username, email, emailVerified, firstName, lastName, roles);
         } catch (JpaSystemException | DataIntegrityViolationException e) {
             log.debug("Resolving OIDC user '{}' again after a concurrent write", username, e);
-            return resolutionService.resolveOrCreate(username, email, firstName, lastName, roles);
+            return resolutionService.resolveOrCreate(username, email, emailVerified, firstName, lastName, roles);
         }
+    }
+
+    /**
+     * Whether the token says its email is verified: {@code true} or {@code "true"}. Any other value, or none, is not.
+     */
+    private static boolean emailVerified(ClaimAccessor token) {
+        Object claim = token.getClaims().get(StandardClaimNames.EMAIL_VERIFIED);
+        return claim instanceof Boolean flag ? flag : claim instanceof String text && Boolean.parseBoolean(text);
     }
 
     /**
