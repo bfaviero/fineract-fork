@@ -99,6 +99,7 @@ public class TenantOidcConfigApiResource {
 
         TenantOidcConfig config = parseRequest(tenantId, requestBody, null);
         TenantOidcConfig saved = tenantOidcConfigService.save(config);
+        evictIssuers(null, saved.getIssuerUri());
         return TenantOidcConfigData.from(saved);
     }
 

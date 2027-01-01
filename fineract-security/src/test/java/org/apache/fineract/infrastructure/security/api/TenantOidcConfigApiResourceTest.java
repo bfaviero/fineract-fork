@@ -128,6 +128,16 @@ class TenantOidcConfigApiResourceTest {
     }
 
     @Test
+    void createEvictsNewIssuer() {
+        when(service.save(any(TenantOidcConfig.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        resource.create(OWN_TENANT, "{\"issuerUri\":\"" + NEW_ISSUER + "\",\"clientId\":\"client\"}");
+
+        verify(service).evictIssuer(NEW_ISSUER);
+        verify(eventPublisher).publishEvent(new TenantOidcConfigChangedEvent(null, NEW_ISSUER));
+    }
+
+    @Test
     void deleteEvictsOldIssuer() {
         when(service.findByTenantId(OWN_TENANT)).thenReturn(Optional.of(config(OWN_TENANT, OLD_ISSUER)));
 
