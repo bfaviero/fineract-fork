@@ -26,6 +26,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.common.base.Ticker;
+import java.time.Duration;
 import java.util.Optional;
 import org.apache.fineract.infrastructure.core.domain.TenantOidcConfig;
 import org.apache.fineract.infrastructure.security.domain.OidcFederationType;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -46,6 +49,8 @@ class TenantOidcConfigServiceTest {
     private TenantOidcConfigRepository repository;
     @Mock
     private PasswordEncryptor passwordEncryptor;
+    @Spy
+    private FakeTicker ticker = new FakeTicker();
 
     @InjectMocks
     private TenantOidcConfigService service;
@@ -103,6 +108,31 @@ class TenantOidcConfigServiceTest {
         service.findByIssuerUri(ISSUER);
 
         // Cache only stores present values; misses always go to DB
+        verify(repository, times(2)).findByIssuerUri(ISSUER);
+    }
+
+    @Test
+    void servesCachedConfigWithinTimeToLive() {
+        when(repository.findByIssuerUri(ISSUER)).thenReturn(Optional.of(sampleConfig));
+
+        service.findByIssuerUri(ISSUER);
+        ticker.advance(Duration.ofSeconds(30));
+        Optional<TenantOidcConfig> result = service.findByIssuerUri(ISSUER);
+
+        assertThat(result).contains(sampleConfig);
+        verify(repository, times(1)).findByIssuerUri(ISSUER);
+    }
+
+    @Test
+    void reloadsConfigFromDbOnceCachedEntryExpires() {
+        // Another instance disabled or deleted the config: no local eviction event reaches this instance
+        when(repository.findByIssuerUri(ISSUER)).thenReturn(Optional.of(sampleConfig), Optional.empty());
+
+        assertThat(service.findByIssuerUri(ISSUER)).isPresent();
+        ticker.advance(Duration.ofMinutes(2));
+        Optional<TenantOidcConfig> result = service.findByIssuerUri(ISSUER);
+
+        assertThat(result).isEmpty();
         verify(repository, times(2)).findByIssuerUri(ISSUER);
     }
 
@@ -228,5 +258,19 @@ class TenantOidcConfigServiceTest {
         // Cache is cleared — next call hits DB again
         service.findByIssuerUri(ISSUER);
         verify(repository, times(2)).findByIssuerUri(ISSUER);
+    }
+
+    static class FakeTicker extends Ticker {
+
+        private long nanos;
+
+        @Override
+        public long read() {
+            return nanos;
+        }
+
+        void advance(Duration duration) {
+            nanos += duration.toNanos();
+        }
     }
 }
