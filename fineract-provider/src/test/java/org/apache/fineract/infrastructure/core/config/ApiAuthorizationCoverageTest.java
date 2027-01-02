@@ -158,7 +158,6 @@ class ApiAuthorizationCoverageTest {
             Map.entry("GET /api/v1/loans/oldest-cob-closed", OPEN_ON_PURPOSE),
             Map.entry("GET /api/v1/working-capital-loans/is-catch-up-running", OPEN_ON_PURPOSE),
             Map.entry("GET /api/v1/working-capital-loans/oldest-cob-closed", OPEN_ON_PURPOSE),
-            Map.entry("GET /api/v1/makercheckers/searchtemplate", OPEN_ON_PURPOSE),
             Map.entry("GET /api/v1/runreports/availableExports/{reportName}", OPEN_ON_PURPOSE));
 
     /**

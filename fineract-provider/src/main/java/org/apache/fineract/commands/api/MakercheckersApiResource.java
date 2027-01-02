@@ -48,6 +48,8 @@ import org.apache.fineract.infrastructure.core.api.ApiRequestParameterHelper;
 import org.apache.fineract.infrastructure.core.data.CommandProcessingResult;
 import org.apache.fineract.infrastructure.core.exception.UnrecognizedQueryParamException;
 import org.apache.fineract.infrastructure.core.serialization.ApiRequestJsonSerializationSettings;
+import org.apache.fineract.infrastructure.security.service.PlatformSecurityContext;
+import org.apache.fineract.useradministration.domain.AppUser;
 import org.springframework.stereotype.Component;
 
 @Path("/v1/makercheckers")
@@ -62,6 +64,7 @@ public class MakercheckersApiResource {
     private final AuditReadPlatformService readPlatformService;
     private final ApiRequestParameterHelper apiRequestParameterHelper;
     private final PortfolioCommandSourceWritePlatformService writePlatformService;
+    private final PlatformSecurityContext context;
 
     @GET
     @Produces({ MediaType.APPLICATION_JSON })
@@ -81,6 +84,10 @@ public class MakercheckersApiResource {
     @Operation(summary = "Maker Checker Search Template", description = "This is a convenience resource. It can be useful when building a Checker Inbox UI. \"appUsers\" are data scoped to the office/branch the requestor is associated with. \"actionNames\" and \"entityNames\" returned are those that the requestor has Checker approval permissions for.\n"
             + "\n" + "Example Requests:\n" + "\n" + "makercheckers/searchtemplate\n" + "makercheckers/searchtemplate?fields=entityNames")
     public AuditSearchData retrieveAuditSearchTemplate() {
+        final AppUser currentUser = context.authenticatedUser();
+        if (!currentUser.hasAnyCheckerPermission()) {
+            currentUser.validateHasReadPermission("USER");
+        }
         return readPlatformService.retrieveSearchTemplate("makerchecker");
     }
 
