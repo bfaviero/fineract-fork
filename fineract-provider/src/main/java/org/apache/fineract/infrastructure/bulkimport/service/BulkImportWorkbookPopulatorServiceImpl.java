@@ -504,6 +504,9 @@ public class BulkImportWorkbookPopulatorServiceImpl implements BulkImportWorkboo
     private WorkbookPopulator populateGuarantorWorkbook(Long officeId) {
         this.context.authenticatedUser().validateHasReadPermission(TemplatePopulateImportConstants.OFFICE_ENTITY_TYPE);
         this.context.authenticatedUser().validateHasReadPermission(TemplatePopulateImportConstants.STAFF_ENTITY_TYPE);
+        this.context.authenticatedUser().validateHasReadPermission(TemplatePopulateImportConstants.CLIENT_ENTITY_TYPE);
+        this.context.authenticatedUser().validateHasReadPermission(TemplatePopulateImportConstants.LOAN_ENTITY_TYPE);
+        this.context.authenticatedUser().validateHasReadPermission(TemplatePopulateImportConstants.SAVINGS_ACCOUNT_ENTITY_TYPE);
         List<OfficeData> offices = fetchOffices(officeId);
         List<ClientData> clients = fetchClients(officeId);
         List<LoanAccountData> loans = fetchLoanAccounts(officeId);
